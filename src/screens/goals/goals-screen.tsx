@@ -24,7 +24,7 @@ import { withAlpha } from "@/theme/colors";
 import type { Goal, GoalStatus, GoalType } from "@/types/domain/goal";
 import { fromLocalDateString, toLocalDateString } from "@/utils/date";
 import { formatMoney, type DisplayCurrency } from "@/utils/money";
-import { parseAmountInput } from "@/utils/validators";
+import { MAX_MONETARY_AMOUNT, parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -533,7 +533,12 @@ export function GoalsScreen() {
     }
     const amount = parsedContribution.value;
 
-    const updatedSavedAmount = selectedGoal.saved_amount + amount;
+    const updatedSavedAmount =
+      Math.round((selectedGoal.saved_amount + amount) * 100) / 100;
+    if (updatedSavedAmount > MAX_MONETARY_AMOUNT) {
+      setContributionError("Total saved amount exceeds the maximum supported value.");
+      return;
+    }
     const nextStatus: GoalStatus =
       updatedSavedAmount >= selectedGoal.target_amount
         ? "completed"
@@ -787,12 +792,15 @@ export function GoalsScreen() {
               {form.title.trim() || "Untitled plan"}
             </Text>
             <Text style={styles.formPreviewMeta}>
-              {form.targetAmount
-                ? `TARGET ${formatGoalAmount(
-                    parseCurrencyInput(form.targetAmount),
-                    editingGoal?.currency_code ?? currency.code,
-                  )}`
-                : `TARGET / ${editingGoal?.currency_code ?? currency.code}`}
+              {(() => {
+                const previewTarget = parseAmountInput(form.targetAmount);
+                return previewTarget.ok
+                  ? `TARGET ${formatGoalAmount(
+                      previewTarget.value,
+                      editingGoal?.currency_code ?? currency.code,
+                    )}`
+                  : `TARGET / ${editingGoal?.currency_code ?? currency.code}`;
+              })()}
             </Text>
           </View>
         </View>

@@ -12,7 +12,6 @@ import {
   calcCategoryBreakdown,
   calcMonthSummary,
   partitionTransactionsForBaseCurrency,
-  transactionsForBaseCurrency,
   type Transaction,
   type TransactionType,
 } from "@/services/supabase/transaction-service";
@@ -226,11 +225,15 @@ export function StatsScreen() {
     () => partitionTransactionsForBaseCurrency(allTransactions, currency.code),
     [allTransactions, currency.code],
   );
-  const previousTransactions = useMemo(
-    () =>
-      transactionsForBaseCurrency(allPreviousTransactions, currency.code),
-    [allPreviousTransactions, currency.code],
-  );
+  const { excludedCount: previousExcludedCount, included: previousTransactions } =
+    useMemo(
+      () =>
+        partitionTransactionsForBaseCurrency(
+          allPreviousTransactions,
+          currency.code,
+        ),
+      [allPreviousTransactions, currency.code],
+    );
 
   const summary = useMemo(
     () => calcMonthSummary(transactions),
@@ -369,7 +372,7 @@ export function StatsScreen() {
           ]}
         />
 
-        {excludedCount > 0 ? (
+        {excludedCount > 0 || previousExcludedCount > 0 ? (
           <View accessibilityRole="alert" style={styles.exclusionWarning}>
             <MaterialCommunityIcons
               color={palette.warning}
@@ -377,11 +380,11 @@ export function StatsScreen() {
               size={16}
             />
             <Text style={styles.exclusionWarningText}>
-              {excludedCount}{" "}
-              {excludedCount === 1
-                ? "historical entry in another base currency was"
-                : "historical entries in another base currency were"}{" "}
-              excluded from {currency.code} reports.
+              {excludedCount > 0 && previousExcludedCount > 0
+                ? `${excludedCount} current-period and ${previousExcludedCount} prior-period entries in another base currency were excluded from ${currency.code} reports.`
+                : excludedCount > 0
+                  ? `${excludedCount} ${excludedCount === 1 ? "historical entry" : "historical entries"} in another base currency excluded from ${currency.code} reports.`
+                  : `${previousExcludedCount} prior-period ${previousExcludedCount === 1 ? "entry" : "entries"} in another base currency excluded from the comparison baseline.`}
             </Text>
           </View>
         ) : null}
