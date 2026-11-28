@@ -24,6 +24,7 @@ import { withAlpha } from "@/theme/colors";
 import type { Goal, GoalStatus, GoalType } from "@/types/domain/goal";
 import { fromLocalDateString, toLocalDateString } from "@/utils/date";
 import { formatMoney, type DisplayCurrency } from "@/utils/money";
+import { parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -128,12 +129,6 @@ function goalFormFromGoal(goal: Goal): GoalFormState {
     iconName: goal.icon_name,
     color: goal.color,
   };
-}
-
-function parseCurrencyInput(value: string) {
-  const normalized = value.replace(/[^0-9.]/g, "");
-  if (!normalized) return 0;
-  return Number.parseFloat(normalized) || 0;
 }
 
 function currencyFor(code: string): DisplayCurrency {
@@ -447,21 +442,23 @@ export function GoalsScreen() {
     }
 
     const title = form.title.trim();
-    const targetAmount = parseCurrencyInput(form.targetAmount);
-    const savedAmount = parseCurrencyInput(form.savedAmount);
+    const parsedTarget = parseAmountInput(form.targetAmount);
+    const parsedSaved = parseAmountInput(form.savedAmount, { allowZero: true });
 
     if (!title) {
       setFormError("Give this goal a name so it is easy to recognize.");
       return;
     }
-    if (!targetAmount || targetAmount <= 0) {
-      setFormError("Set a valid target amount greater than zero.");
+    if (!parsedTarget.ok) {
+      setFormError(parsedTarget.message);
       return;
     }
-    if (savedAmount < 0) {
-      setFormError("Saved amount cannot be negative.");
+    if (!parsedSaved.ok) {
+      setFormError(parsedSaved.message);
       return;
     }
+    const targetAmount = parsedTarget.value;
+    const savedAmount = parsedSaved.value;
 
     const nextStatus: GoalStatus =
       savedAmount >= targetAmount ? "completed" : "active";
@@ -529,11 +526,12 @@ export function GoalsScreen() {
 
   const handleContribution = async () => {
     if (!selectedGoal) return;
-    const amount = parseCurrencyInput(contributionAmount);
-    if (!amount || amount <= 0) {
-      setContributionError("Enter an amount greater than zero.");
+    const parsedContribution = parseAmountInput(contributionAmount);
+    if (!parsedContribution.ok) {
+      setContributionError(parsedContribution.message);
       return;
     }
+    const amount = parsedContribution.value;
 
     const updatedSavedAmount = selectedGoal.saved_amount + amount;
     const nextStatus: GoalStatus =

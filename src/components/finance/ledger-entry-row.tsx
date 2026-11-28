@@ -1,5 +1,6 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { ALL_CATEGORIES } from "@/constants/categories";
+import { formatTransactionSourceLabel } from "@/contracts/backend";
 import type { Transaction } from "@/services/supabase/transaction-service";
 import {
   displayCurrencyForCode,
@@ -34,13 +35,14 @@ export function LedgerEntryRow({
     synced: "",
     syncing: "SYNCING",
   }[transaction.sync_state];
+  const sourceLabel = formatTransactionSourceLabel(transaction.source);
   const dateLabel = new Date(
     `${transaction.transaction_date}T00:00:00`,
   ).toLocaleDateString("en-US", { day: "numeric", month: "short" });
 
   return (
     <Pressable
-      accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${formatMoney(transaction.amount, transactionCurrency)}${syncLabel ? `, sync status ${syncLabel.toLocaleLowerCase()}` : ""}`}
+      accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}${syncLabel ? `, sync status ${syncLabel.toLocaleLowerCase()}` : ""}`}
       accessibilityRole={onPress != null ? "button" : undefined}
       disabled={onPress == null}
       onPress={onPress}
@@ -68,7 +70,7 @@ export function LedgerEntryRow({
           {transaction.note || category?.label || "Unlabelled entry"}
         </Text>
         <Text style={styles.meta}>
-          {category?.label ?? "Other"} · {dateLabel}
+          {category?.label ?? "Other"} · {sourceLabel} · {dateLabel}
           {syncLabel ? ` · ${syncLabel}` : ""}
         </Text>
       </View>

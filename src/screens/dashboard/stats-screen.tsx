@@ -11,6 +11,7 @@ import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcCategoryBreakdown,
   calcMonthSummary,
+  partitionTransactionsForBaseCurrency,
   transactionsForBaseCurrency,
   type Transaction,
   type TransactionType,
@@ -22,6 +23,7 @@ import {
   formatMoney,
   type DisplayCurrency,
 } from "@/utils/money";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -220,8 +222,8 @@ export function StatsScreen() {
   const previousQuery = useTransactions(previousYear, previousMonth);
   const allTransactions = currentQuery.data ?? EMPTY_TRANSACTIONS;
   const allPreviousTransactions = previousQuery.data ?? EMPTY_TRANSACTIONS;
-  const transactions = useMemo(
-    () => transactionsForBaseCurrency(allTransactions, currency.code),
+  const { excludedCount, included: transactions } = useMemo(
+    () => partitionTransactionsForBaseCurrency(allTransactions, currency.code),
     [allTransactions, currency.code],
   );
   const previousTransactions = useMemo(
@@ -366,6 +368,23 @@ export function StatsScreen() {
             },
           ]}
         />
+
+        {excludedCount > 0 ? (
+          <View accessibilityRole="alert" style={styles.exclusionWarning}>
+            <MaterialCommunityIcons
+              color={palette.warning}
+              name="alert-circle-outline"
+              size={16}
+            />
+            <Text style={styles.exclusionWarningText}>
+              {excludedCount}{" "}
+              {excludedCount === 1
+                ? "historical entry in another base currency was"
+                : "historical entries in another base currency were"}{" "}
+              excluded from {currency.code} reports.
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.flowControl}>
           <SegmentedControl
@@ -520,6 +539,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     width: "100%",
   },
   flowControl: { marginBottom: 18, marginTop: 10 },
+  exclusionWarning: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  exclusionWarningText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
+  },
   focusPanel: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,

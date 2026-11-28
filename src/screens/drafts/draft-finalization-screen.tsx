@@ -5,7 +5,10 @@ import { FinanceSheet } from "@/components/finance/finance-sheet";
 import { PageHeading } from "@/components/finance/page-heading";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import type { TransactionDraftContract } from "@/contracts/backend";
+import {
+  formatTransactionSourceLabel,
+  type TransactionDraftContract,
+} from "@/contracts/backend";
 import { useOffline } from "@/context/offline-context";
 import { useAuth } from "@/hooks/use-auth";
 import { useFinalizeTransactionDraft } from "@/hooks/use-finalize-transaction-draft";
@@ -66,7 +69,7 @@ function DraftReadyCard({
           <Text style={styles.readyLabel}>READY</Text>
         </View>
         <Text style={styles.sourceLabel}>
-          {draft.source.replaceAll("_", " ").toLocaleUpperCase()}
+          {formatTransactionSourceLabel(draft.source).toLocaleUpperCase()}
         </Text>
       </View>
 

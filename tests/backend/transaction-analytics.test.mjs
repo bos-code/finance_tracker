@@ -5,6 +5,7 @@ import {
   calcCategoryBreakdown,
   calcDailyTotals,
   calcMonthSummary,
+  partitionTransactionsForBaseCurrency,
   transactionsForBaseCurrency,
 } from "../../src/features/transactions/analytics.ts";
 
@@ -95,4 +96,34 @@ test("category percentages use the selected transaction type", () => {
     { category_id: "food", percentage: 50, total: 75 },
     { category_id: "transport", percentage: 50, total: 75 },
   ]);
+});
+
+test("partitionTransactionsForBaseCurrency counts excluded base currencies", () => {
+  const result = partitionTransactionsForBaseCurrency(
+    [
+      transaction({
+        amount: 1_000,
+        base_amount: 650,
+        base_currency_code: "USD",
+        currency_code: "EUR",
+      }),
+      transaction({
+        amount: 20_000,
+        base_amount: 20_000,
+        base_currency_code: "NGN",
+        currency_code: "NGN",
+      }),
+      transaction({
+        amount: 5_000,
+        base_amount: 5_000,
+        base_currency_code: "GBP",
+        currency_code: "GBP",
+      }),
+    ],
+    "USD",
+  );
+
+  assert.equal(result.included.length, 1);
+  assert.equal(result.included[0].amount, 650);
+  assert.equal(result.excludedCount, 2);
 });

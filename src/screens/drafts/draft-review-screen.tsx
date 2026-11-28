@@ -6,10 +6,11 @@ import { FinanceSheet } from "@/components/finance/finance-sheet";
 import { PageHeading } from "@/components/finance/page-heading";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import type {
-  DraftFieldValue,
-  TransactionDraftContract,
-  TransactionDraftLifecycle,
+import {
+  formatTransactionSourceLabel,
+  type DraftFieldValue,
+  type TransactionDraftContract,
+  type TransactionDraftLifecycle,
 } from "@/contracts/backend";
 import type { TransactionDraftCorrections } from "@/features/drafts/draft-review";
 import { useAuth } from "@/hooks/use-auth";
@@ -140,7 +141,7 @@ function DraftCard({
           </Text>
         </View>
         <Text style={styles.confidence}>
-          {draft.source === "telegram" ? "TELEGRAM · " : ""}
+          {formatTransactionSourceLabel(draft.source).toLocaleUpperCase()} ·{" "}
           {confidence}% CONFIDENCE
         </Text>
       </View>

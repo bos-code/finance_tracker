@@ -21,20 +21,39 @@ export type CategoryBreakdown = {
   percentage: number;
 };
 
+export type BaseCurrencyPartition<T extends TransactionRecord> = {
+  included: T[];
+  excludedCount: number;
+};
+
+/** Partitions records by matching reporting base currency and counts exclusions. */
+export function partitionTransactionsForBaseCurrency<
+  T extends TransactionRecord,
+>(
+  transactions: T[],
+  baseCurrencyCode: string,
+): BaseCurrencyPartition<T> {
+  const included: T[] = [];
+  let excludedCount = 0;
+
+  for (const transaction of transactions) {
+    if (transaction.base_currency_code === baseCurrencyCode) {
+      included.push({ ...transaction, amount: transaction.base_amount } as T);
+    } else {
+      excludedCount += 1;
+    }
+  }
+
+  return { excludedCount, included };
+}
+
 /** Converts only records whose stored base matches the requested reporting base. */
 export function transactionsForBaseCurrency<T extends TransactionRecord>(
   transactions: T[],
   baseCurrencyCode: string,
 ): T[] {
-  return transactions
-    .filter(
-      (transaction) =>
-        transaction.base_currency_code === baseCurrencyCode,
-    )
-    .map(
-      (transaction) =>
-        ({ ...transaction, amount: transaction.base_amount }) as T,
-    );
+  return partitionTransactionsForBaseCurrency(transactions, baseCurrencyCode)
+    .included;
 }
 
 export function calcMonthSummary(
