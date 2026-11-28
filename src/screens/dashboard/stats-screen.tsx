@@ -11,7 +11,7 @@ import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcCategoryBreakdown,
   calcMonthSummary,
-  transactionsForBaseCurrency,
+  partitionTransactionsForBaseCurrency,
   type Transaction,
   type TransactionType,
 } from "@/services/supabase/transaction-service";
@@ -22,6 +22,7 @@ import {
   formatMoney,
   type DisplayCurrency,
 } from "@/utils/money";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -220,15 +221,19 @@ export function StatsScreen() {
   const previousQuery = useTransactions(previousYear, previousMonth);
   const allTransactions = currentQuery.data ?? EMPTY_TRANSACTIONS;
   const allPreviousTransactions = previousQuery.data ?? EMPTY_TRANSACTIONS;
-  const transactions = useMemo(
-    () => transactionsForBaseCurrency(allTransactions, currency.code),
+  const { excludedCount, included: transactions } = useMemo(
+    () => partitionTransactionsForBaseCurrency(allTransactions, currency.code),
     [allTransactions, currency.code],
   );
-  const previousTransactions = useMemo(
-    () =>
-      transactionsForBaseCurrency(allPreviousTransactions, currency.code),
-    [allPreviousTransactions, currency.code],
-  );
+  const { excludedCount: previousExcludedCount, included: previousTransactions } =
+    useMemo(
+      () =>
+        partitionTransactionsForBaseCurrency(
+          allPreviousTransactions,
+          currency.code,
+        ),
+      [allPreviousTransactions, currency.code],
+    );
 
   const summary = useMemo(
     () => calcMonthSummary(transactions),
@@ -366,6 +371,23 @@ export function StatsScreen() {
             },
           ]}
         />
+
+        {excludedCount > 0 || previousExcludedCount > 0 ? (
+          <View accessibilityRole="alert" style={styles.exclusionWarning}>
+            <MaterialCommunityIcons
+              color={palette.warning}
+              name="alert-circle-outline"
+              size={16}
+            />
+            <Text style={styles.exclusionWarningText}>
+              {excludedCount > 0 && previousExcludedCount > 0
+                ? `${excludedCount} current-period and ${previousExcludedCount} prior-period entries in another base currency were excluded from ${currency.code} reports.`
+                : excludedCount > 0
+                  ? `${excludedCount} ${excludedCount === 1 ? "historical entry" : "historical entries"} in another base currency excluded from ${currency.code} reports.`
+                  : `${previousExcludedCount} prior-period ${previousExcludedCount === 1 ? "entry" : "entries"} in another base currency excluded from the comparison baseline.`}
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.flowControl}>
           <SegmentedControl
@@ -520,6 +542,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     width: "100%",
   },
   flowControl: { marginBottom: 18, marginTop: 10 },
+  exclusionWarning: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  exclusionWarningText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
+  },
   focusPanel: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,

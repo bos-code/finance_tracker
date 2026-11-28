@@ -9,6 +9,7 @@ import {
   TRANSACTION_SOURCES,
   apiFailure,
   apiSuccess,
+  formatTransactionSourceLabel,
 } from "../../src/contracts/backend.ts";
 
 test("transaction lifecycle and source contracts stay explicit", () => {
@@ -75,4 +76,15 @@ test("API results keep success and failure mutually exclusive", () => {
 
 test("error catalogue has no duplicate codes", () => {
   assert.equal(new Set(BACKEND_ERROR_CODES).size, BACKEND_ERROR_CODES.length);
+});
+
+test("transaction source labels map every source and safely fall back", () => {
+  assert.equal(formatTransactionSourceLabel("mobile_app"), "Manual");
+  assert.equal(formatTransactionSourceLabel("telegram"), "Telegram");
+  assert.equal(formatTransactionSourceLabel("whatsapp"), "WhatsApp");
+  assert.equal(formatTransactionSourceLabel("web_dashboard"), "Web");
+  assert.equal(formatTransactionSourceLabel("import"), "Import");
+  assert.equal(formatTransactionSourceLabel("system"), "System");
+  assert.equal(formatTransactionSourceLabel(null), "Manual");
+  assert.equal(formatTransactionSourceLabel("unknown_source"), "Manual");
 });

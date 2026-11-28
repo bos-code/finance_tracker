@@ -117,9 +117,10 @@ export function SaveFeedback({
     textOpacity.value = withDelay(210, withTiming(1, { duration: 220 }));
     textTranslateY.value = withDelay(210, withSpring(0, { damping: 18 }));
 
-    const autoExitTimer = hasPrimaryAction
-      ? null
-      : setTimeout(dismiss, 1550);
+    const shouldAutoDismiss = isSuccess && !hasPrimaryAction;
+    const autoExitTimer = shouldAutoDismiss
+      ? setTimeout(dismiss, 1550)
+      : null;
 
     return () => {
       if (autoExitTimer) clearTimeout(autoExitTimer);
@@ -227,6 +228,10 @@ export function SaveFeedback({
                   onPress={() => onPrimaryAction?.()}
                 />
                 <ActionButton label="Done" onPress={dismiss} tone="quiet" />
+              </View>
+            ) : !isSuccess ? (
+              <View style={styles.actions}>
+                <ActionButton label="Dismiss" onPress={dismiss} tone="quiet" />
               </View>
             ) : (
               <Text style={styles.autoDismiss}>CLOSING AUTOMATICALLY</Text>

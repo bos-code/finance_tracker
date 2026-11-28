@@ -64,6 +64,24 @@ export const BACKEND_ERROR_CODES = [
 export type TransactionLifecycle =
   (typeof TRANSACTION_LIFECYCLE_STATES)[number];
 export type TransactionSource = (typeof TRANSACTION_SOURCES)[number];
+
+export const TRANSACTION_SOURCE_LABELS: Record<TransactionSource, string> = {
+  mobile_app: "Manual",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  web_dashboard: "Web",
+  import: "Import",
+  system: "System",
+};
+
+/** Maps persisted transaction and draft sources to user-facing labels. */
+export function formatTransactionSourceLabel(source?: string | null): string {
+  if (!source) return TRANSACTION_SOURCE_LABELS.mobile_app;
+  if (Object.prototype.hasOwnProperty.call(TRANSACTION_SOURCE_LABELS, source)) {
+    return TRANSACTION_SOURCE_LABELS[source as TransactionSource];
+  }
+  return TRANSACTION_SOURCE_LABELS.mobile_app;
+}
 export type SyncState = (typeof SYNC_STATES)[number];
 export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];
 

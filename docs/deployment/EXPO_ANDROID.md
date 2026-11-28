@@ -24,9 +24,10 @@ Do not commit service-role keys, database passwords, Telegram bot tokens, AI pro
 ## Preflight
 
 ```bash
-npm ci
-npm run lint
-npm run test:backend
+pnpm install --frozen-lockfile
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm test:backend
 npx expo-doctor
 ```
 

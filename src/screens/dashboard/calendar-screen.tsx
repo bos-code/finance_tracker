@@ -13,7 +13,7 @@ import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcDailyTotals,
   calcMonthSummary,
-  transactionsForBaseCurrency,
+  partitionTransactionsForBaseCurrency,
   type Transaction,
 } from "@/services/supabase/transaction-service";
 import { useAppStore } from "@/store/use-app-store";
@@ -59,7 +59,7 @@ const FILTER_OPTIONS = [
   { label: "All", value: "all" },
   { label: "Income", value: "income" },
   { label: "Outflow", value: "outflow" },
-  { label: "Pending", value: "pending" },
+  { label: "Needs sync", value: "pending" },
 ] satisfies { label: string; value: LedgerFilter }[];
 
 function dateFromKey(dateKey: string) {
@@ -227,8 +227,8 @@ export function CalendarScreen() {
     refetch,
   } = useTransactions(year, month);
 
-  const baseTransactions = useMemo(
-    () => transactionsForBaseCurrency(transactions, currency.code),
+  const { excludedCount, included: baseTransactions } = useMemo(
+    () => partitionTransactionsForBaseCurrency(transactions, currency.code),
     [currency.code, transactions],
   );
   const summary = useMemo(
@@ -366,6 +366,23 @@ export function CalendarScreen() {
           },
         ]}
       />
+
+      {excludedCount > 0 ? (
+        <View accessibilityRole="alert" style={styles.exclusionWarning}>
+          <MaterialCommunityIcons
+            color={palette.warning}
+            name="alert-circle-outline"
+            size={15}
+          />
+          <Text style={styles.exclusionWarningText}>
+            {excludedCount}{" "}
+            {excludedCount === 1
+              ? "entry in another base currency"
+              : "entries in another base currency"}{" "}
+            excluded from {currency.code} totals.
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.searchBox}>
         <MaterialCommunityIcons
@@ -580,8 +597,27 @@ export function CalendarScreen() {
   );
 }
 
-const createStyles = ({ palette, fonts, fs }: AppTheme) =>
+const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
+  exclusionWarning: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  exclusionWarningText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
+  },
   listContent: {
     alignSelf: "center",
     maxWidth: 720,

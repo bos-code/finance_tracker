@@ -24,50 +24,53 @@ export default function ProfileRoute() {
   ).length;
 
   // Shortcuts sit in the page itself, never floating over settings rows.
-  const shortcuts =
-    openCount > 0 ? (
-      <View style={styles.shortcuts}>
-        {readyCount > 0 ? (
-          <Pressable
-            accessibilityLabel={`Save ${readyCount} ready transaction drafts`}
-            accessibilityRole="button"
-            onPress={() => router.push(ROUTES.DRAFT_FINALIZE as never)}
-            style={({ pressed }) => [
-              styles.readyButton,
-              { opacity: pressed ? 0.62 : 1 },
-            ]}>
-            <MaterialCommunityIcons
-              color={palette.income}
-              name="check-decagram-outline"
-              size={22}
-            />
-            <Text style={styles.readyLabel}>Save ready drafts</Text>
-            <View style={styles.readyCountBadge}>
-              <Text style={styles.readyCountText}>{readyCount}</Text>
-            </View>
-          </Pressable>
-        ) : null}
-
+  const shortcuts = (
+    <View style={styles.shortcuts}>
+      {readyCount > 0 ? (
         <Pressable
-          accessibilityLabel={`Review ${openCount} open transaction drafts`}
+          accessibilityLabel={`Save ${readyCount} ready transaction drafts`}
           accessibilityRole="button"
-          onPress={() => router.push(ROUTES.DRAFTS as never)}
+          onPress={() => router.push(ROUTES.DRAFT_FINALIZE as never)}
           style={({ pressed }) => [
-            styles.draftsButton,
+            styles.readyButton,
             { opacity: pressed ? 0.62 : 1 },
           ]}>
           <MaterialCommunityIcons
-            color={palette.onPrimary}
-            name="text-box-search-outline"
+            color={palette.income}
+            name="check-decagram-outline"
             size={22}
           />
-          <Text style={styles.draftsLabel}>Review drafts</Text>
-          <View style={styles.countBadge}>
-            <Text style={styles.countText}>{openCount}</Text>
+          <Text style={styles.readyLabel}>Save ready drafts</Text>
+          <View style={styles.readyCountBadge}>
+            <Text style={styles.readyCountText}>{readyCount}</Text>
           </View>
         </Pressable>
-      </View>
-    ) : null;
+      ) : null}
+
+      <Pressable
+        accessibilityLabel={
+          openCount > 0
+            ? `Review ${openCount} open transaction drafts`
+            : "Create or review text drafts"
+        }
+        accessibilityRole="button"
+        onPress={() => router.push(ROUTES.DRAFTS as never)}
+        style={({ pressed }) => [
+          styles.draftsButton,
+          { opacity: pressed ? 0.62 : 1 },
+        ]}>
+        <MaterialCommunityIcons
+          color={palette.onPrimary}
+          name="text-box-search-outline"
+          size={22}
+        />
+        <Text style={styles.draftsLabel}>Review / Create text draft</Text>
+        <View style={styles.countBadge}>
+          <Text style={styles.countText}>{openCount}</Text>
+        </View>
+      </Pressable>
+    </View>
+  );
 
   return <ProfileScreen topSlot={shortcuts} />;
 }

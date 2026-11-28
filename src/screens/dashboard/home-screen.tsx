@@ -11,6 +11,7 @@ import {
   REVENUE_CATEGORIES,
   type Category,
 } from "@/constants/categories";
+import { formatTransactionSourceLabel } from "@/contracts/backend";
 import { useOffline } from "@/context/offline-context";
 import { formatReceiptSize } from "@/features/attachments/file-validation";
 import { useAuth } from "@/hooks/use-auth";
@@ -34,6 +35,7 @@ import { useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
 import { toLocalDateString } from "@/utils/date";
 import { displayCurrencyForCode, formatMoney } from "@/utils/money";
+import { parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -299,16 +301,17 @@ export function HomeScreen() {
       return;
     }
 
-    const rawAmount = Number.parseFloat(amount.replace(/[^0-9.]/g, ""));
-    if (!rawAmount || rawAmount <= 0) {
+    const parsedAmount = parseAmountInput(amount);
+    if (!parsedAmount.ok) {
       setFeedback({
         visible: true,
         type: "error",
         title: "Check the amount",
-        message: "Enter an amount greater than zero.",
+        message: parsedAmount.message,
       });
       return;
     }
+    const rawAmount = parsedAmount.value;
 
     if (!categoryId || !selectedCategory) {
       setFeedback({
@@ -546,6 +549,9 @@ export function HomeScreen() {
                   synced: "",
                   syncing: "SYNCING",
                 }[transaction.sync_state];
+                const sourceLabel = formatTransactionSourceLabel(
+                  transaction.source,
+                );
                 const dateLabel = new Date(
                   `${transaction.transaction_date}T00:00:00`,
                 ).toLocaleDateString("en-US", {
@@ -556,7 +562,7 @@ export function HomeScreen() {
                 return (
                   <Pressable
                     accessibilityHint="Opens the ledger"
-                    accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${formatMoney(transaction.amount, transactionCurrency)}`}
+                    accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}`}
                     accessibilityRole="button"
                     key={transaction.id}
                     onPress={viewTransactions}
@@ -589,7 +595,7 @@ export function HomeScreen() {
                         {transaction.note || category?.label || "Unlabelled entry"}
                       </Text>
                       <Text style={styles.transactionMeta}>
-                        {category?.label ?? "Other"} · {dateLabel}
+                        {category?.label ?? "Other"} · {sourceLabel} · {dateLabel}
                         {syncLabel ? ` · ${syncLabel}` : ""}
                       </Text>
                     </View>

@@ -29,9 +29,11 @@ export {
   calcCategoryBreakdown,
   calcDailyTotals,
   calcMonthSummary,
+  partitionTransactionsForBaseCurrency,
   transactionsForBaseCurrency,
 } from "@/features/transactions/analytics";
 export type {
+  BaseCurrencyPartition,
   CategoryBreakdown,
   DailyTotal,
   MonthSummary,

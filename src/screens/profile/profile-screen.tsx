@@ -19,13 +19,11 @@ import { CURRENCY_OPTIONS, useAppStore } from "@/store/use-app-store";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
-import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import {
   Alert,
-  Image,
   ScrollView,
   StyleSheet,
   Switch,
@@ -233,7 +231,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
 
   const themeId = useAppearanceStore((state) => state.themeId);
   const [activeSheet, setActiveSheet] = useState<ProfileSheet>("none");
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [nameInput, setNameInput] = useState(user?.fullName ?? "");
   const [nameSaving, setNameSaving] = useState(false);
   const [notifications, setNotifications] =
@@ -254,7 +251,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
     : useBiometrics
       ? `PIN + ${biometricLabel}`
       : "PIN only";
-  const enabledNotifications = Object.values(notifications).filter(Boolean).length;
   const appVersion = Constants.expoConfig?.version ?? "1.0.0";
 
   const openSheet = useCallback(
@@ -267,27 +263,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   );
 
   const closeSheet = useCallback(() => setActiveSheet("none"), []);
-
-  const pickAvatar = async () => {
-    const { status } =
-      await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert(
-        "Photo permission needed",
-        "Allow photo-library access to preview a profile image on this device.",
-      );
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 0.85,
-    });
-    if (!result.canceled && result.assets[0]) {
-      setAvatarUri(result.assets[0].uri);
-    }
-  };
 
   const saveName = async () => {
     const trimmed = nameInput.trim();
@@ -363,27 +338,9 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
 
         <View style={styles.identityPanel}>
           <View style={styles.identityThread} />
-          <Pressable
-            accessibilityLabel="Preview profile photo"
-            accessibilityRole="button"
-            onPress={() => void pickAvatar()}
-            style={({ pressed }) => [
-              styles.avatar,
-              { opacity: pressed ? 0.62 : 1 },
-            ]}>
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
-            ) : (
-              <Text style={styles.avatarText}>{initials}</Text>
-            )}
-            <View style={styles.avatarBadge}>
-              <MaterialCommunityIcons
-                color={palette.textMuted}
-                name="camera-outline"
-                size={12}
-              />
-            </View>
-          </Pressable>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{initials}</Text>
+          </View>
           <View style={styles.identityCopy}>
             <Pressable
               accessibilityLabel="Edit name"
@@ -400,7 +357,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
               </View>
             </Pressable>
             <Text style={styles.email}>{user?.email || "No email"}</Text>
-            <Text style={styles.avatarNote}>Photo preview only. It isn’t saved yet.</Text>
           </View>
         </View>
 
@@ -444,12 +400,12 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             value={currency.code}
           />
           <SettingRow
-            description="Confirmations, failures, goals, and summaries."
+            description="Preview only — local switches do not send alerts yet."
             icon="bell-outline"
-            label="Notifications"
+            label="Notifications (Preview)"
             onPress={() => openSheet("notifications")}
             signal={palette.signalAmber}
-            value={`${enabledNotifications}/4`}
+            value="Preview"
           />
           <SettingRow
             description="Theme, text size, font, and background effects."
@@ -475,14 +431,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
                   ? "Connected"
                   : "Not linked"
             }
-          />
-          <SettingRow
-            description="Cloud API implementation is explicitly deferred."
-            icon="whatsapp"
-            label="WhatsApp"
-            onPress={() => openSheet("connections")}
-            signal={palette.textQuiet}
-            value="Later"
           />
         </SettingsSection>
 
@@ -601,9 +549,9 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       </FinanceSheet>
 
       <FinanceSheet
-        description="These switches are a preview. They are not saved yet, so they reset when you close the app."
+        description="These switches are a preview only. They are local state and do not send notifications yet."
         onClose={closeSheet}
-        title="Notifications"
+        title="Notifications (Preview)"
         visible={activeSheet === "notifications"}>
         <NotificationRow
           description="A receipt after a transaction is recorded."
@@ -645,12 +593,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
         title="Connections"
         visible={activeSheet === "connections"}>
         {activeSheet === "connections" ? <TelegramConnectionPanel /> : null}
-        <ReadinessRow
-          description="The WhatsApp Cloud API is outside this release's implementation scope."
-          label="WhatsApp"
-          status="Deferred"
-          statusColor={palette.textQuiet}
-        />
       </FinanceSheet>
 
       <FinanceSheet
@@ -734,24 +676,10 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 18,
     width: 72,
   },
-  avatarImage: { borderRadius: 27, height: 70, width: 70 },
   avatarText: {
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(24),
-  },
-  avatarBadge: {
-    alignItems: "center",
-    backgroundColor: palette.surface,
-    borderColor: palette.lineStrong,
-    borderRadius: 10,
-    borderWidth: 1,
-    bottom: -2,
-    height: 24,
-    justifyContent: "center",
-    position: "absolute",
-    right: -2,
-    width: 24,
   },
   identityCopy: { flex: 1, gap: 6 },
   nameRow: { alignItems: "center", flexDirection: "row", gap: 8 },
@@ -761,11 +689,6 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(24),
   },
   email: { color: palette.textMuted, fontFamily: fonts.body, fontSize: fs(11) },
-  avatarNote: {
-    color: palette.textMuted,
-    fontFamily: fonts.body,
-    fontSize: fs(12),
-  },
   workspacePanel: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,
