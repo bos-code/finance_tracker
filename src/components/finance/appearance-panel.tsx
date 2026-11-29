@@ -1,16 +1,23 @@
 import { ActionButton } from "@/components/finance/action-button";
 import { useAppearanceStore } from "@/store/use-appearance-store";
 import {
+  COLOR_MODES,
   EFFECT_LEVELS,
   FONT_FAMILY_IDS,
   FONT_SCALES,
+  type ColorModeId,
   type EffectsLevel,
   type FontFamilyId,
   type FontScaleId,
 } from "@/theme/appearance-options";
 import { FONT_FAMILIES } from "@/theme/font-families";
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
-import { THEME_IDS, THEMES, type ThemeId } from "@/theme/themes";
+import {
+  DEFAULT_THEME_ID,
+  THEME_IDS,
+  THEMES,
+  type ThemeId,
+} from "@/theme/themes";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { StyleSheet, Text, View } from "react-native";
@@ -29,26 +36,33 @@ function pick() {
 }
 
 /**
- * Theme, text size, font, and background-effect controls. Every option draws
- * itself in its own colours and font, so people choose by looking.
+ * Theme, colour mode, text size, font, and background-effect controls. Every
+ * option draws itself in its own colours and font, so people choose by looking.
  */
 export function AppearancePanel() {
   const theme = useTheme();
-  const { palette } = theme;
+  const { palette, resolvedMode } = theme;
   const styles = useStyles(createStyles);
 
   const themeId = useAppearanceStore((state) => state.themeId);
+  const colorMode = useAppearanceStore((state) => state.colorMode);
   const fontFamilyId = useAppearanceStore((state) => state.fontFamilyId);
   const fontScaleId = useAppearanceStore((state) => state.fontScaleId);
   const effects = useAppearanceStore((state) => state.effects);
   const setThemeId = useAppearanceStore((state) => state.setThemeId);
+  const setColorMode = useAppearanceStore((state) => state.setColorMode);
   const setFontFamilyId = useAppearanceStore((state) => state.setFontFamilyId);
   const setFontScaleId = useAppearanceStore((state) => state.setFontScaleId);
   const setEffects = useAppearanceStore((state) => state.setEffects);
   const reset = useAppearanceStore((state) => state.reset);
 
-  const effectsLocked = THEMES[themeId].forceEffectsOff;
+  const currentThemeDef = THEMES[themeId] ?? THEMES[DEFAULT_THEME_ID];
+  const effectsLocked = currentThemeDef.forceEffectsOff;
 
+  const chooseColorMode = (mode: ColorModeId) => {
+    pick();
+    setColorMode(mode);
+  };
   const chooseTheme = (id: ThemeId) => {
     pick();
     setThemeId(id);
@@ -89,11 +103,38 @@ export function AppearancePanel() {
       </View>
 
       <View style={styles.group}>
+        <Text style={styles.groupLabel}>MODE</Text>
+        <View style={styles.modeRow}>
+          {COLOR_MODES.map((option) => {
+            const selected = option.id === colorMode;
+            return (
+              <Pressable
+                accessibilityLabel={`Color mode ${option.label}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                key={option.id}
+                onPress={() => chooseColorMode(option.id)}
+                style={({ pressed }) => [
+                  styles.modeOption,
+                  selected ? styles.optionSelected : null,
+                  { opacity: pressed ? 0.7 : 1 },
+                ]}>
+                <Text style={styles.modeLabel}>{option.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.group}>
         <Text style={styles.groupLabel}>THEME</Text>
         <View style={styles.themeGrid}>
           {THEME_IDS.map((id) => {
             const option = THEMES[id];
             const selected = id === themeId;
+            const previewVariant =
+              colorMode === "auto" ? option.defaultMode : resolvedMode;
+            const swatchPalette = option.modes[previewVariant];
             return (
               <Pressable
                 accessibilityLabel={`${option.label} theme. ${option.description}`}
@@ -110,28 +151,23 @@ export function AppearancePanel() {
                   style={[
                     styles.swatch,
                     {
-                      backgroundColor: option.palette.canvas,
-                      borderColor: option.palette.lineStrong,
+                      backgroundColor: swatchPalette.canvas,
+                      borderColor: swatchPalette.lineStrong,
                     },
                   ]}>
                   <Text
-                    style={[styles.swatchText, { color: option.palette.text }]}>
+                    style={[styles.swatchText, { color: swatchPalette.text }]}>
                     Aa
                   </Text>
                   <View style={styles.swatchDots}>
                     {(
-                      [
-                        "signalAmber",
-                        "signalViolet",
-                        "signalCyan",
-                        "signalMoss",
-                      ] as const
+                      ["action", "accent", "income", "expense"] as const
                     ).map((token) => (
                       <View
                         key={token}
                         style={[
                           styles.swatchDot,
-                          { backgroundColor: option.palette[token] },
+                          { backgroundColor: swatchPalette[token] },
                         ]}
                       />
                     ))}
@@ -218,6 +254,13 @@ export function AppearancePanel() {
                     ]}>
                     Spent 2,500 on lunch today
                   </Text>
+                  <Text
+                    style={[
+                      styles.fontLedgerSample,
+                      { fontFamily: option.fonts.ledger },
+                    ]}>
+                    1,284.50 · +950.00
+                  </Text>
                   <Text style={styles.optionHint}>{option.description}</Text>
                 </View>
                 {selected ? (
@@ -258,7 +301,7 @@ export function AppearancePanel() {
         </View>
         <Text style={styles.optionHint}>
           {effectsLocked
-            ? "High contrast keeps the background plain so nothing competes with the text."
+            ? `${currentThemeDef.label} keeps the background plain so nothing competes with the text.`
             : "The thin animated lines behind some screens. Turn them off if they distract you."}
         </Text>
       </View>
@@ -302,6 +345,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       color: palette.text,
       fontFamily: fonts.display,
       fontSize: fs(34),
+      fontVariant: ["tabular-nums"],
       lineHeight: lh(34, 40),
     },
     previewRow: {
@@ -316,11 +360,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       flex: 1,
       fontFamily: fonts.body,
       fontSize: fs(14),
+      minWidth: 0,
     },
     previewRowAmount: {
       color: palette.textMuted,
       fontFamily: fonts.ledger,
       fontSize: fs(13),
+      fontVariant: ["tabular-nums"],
     },
 
     group: { gap: 12 },
@@ -331,6 +377,26 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       letterSpacing: 1,
     },
 
+    modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    modeOption: {
+      alignItems: "center",
+      backgroundColor: palette.surface,
+      borderColor: palette.line,
+      borderWidth: 1,
+      flexBasis: "22%",
+      flexGrow: 1,
+      justifyContent: "center",
+      minHeight: 48,
+      minWidth: 72,
+      paddingHorizontal: 10,
+      paddingVertical: 10,
+    },
+    modeLabel: {
+      color: palette.text,
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(13),
+    },
+
     optionSelected: {
       backgroundColor: palette.surfaceRaised,
       borderColor: palette.text,
@@ -339,13 +405,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     optionHeader: {
       alignItems: "center",
       flexDirection: "row",
+      gap: 6,
       justifyContent: "space-between",
     },
     optionTitle: {
       color: palette.text,
-      fontFamily: fonts.body,
+      flexShrink: 1,
+      fontFamily: fonts.bodyBold,
       fontSize: fs(15),
-      fontWeight: "700",
     },
     optionHint: {
       color: palette.textMuted,
@@ -362,6 +429,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       flexBasis: "47%",
       flexGrow: 1,
       gap: 8,
+      minHeight: 48,
       padding: 10,
     },
     swatch: {
@@ -406,7 +474,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       minHeight: 76,
       padding: 14,
     },
-    fontCopy: { flex: 1, gap: 4 },
+    fontCopy: { flex: 1, gap: 4, minWidth: 0 },
     fontName: {
       color: palette.text,
       fontSize: fs(18),
@@ -417,8 +485,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       fontSize: fs(14),
       lineHeight: lh(14, 20),
     },
+    fontLedgerSample: {
+      color: palette.textMuted,
+      fontSize: fs(13),
+      fontVariant: ["tabular-nums"],
+      lineHeight: lh(13, 18),
+    },
 
-    effectsRow: { flexDirection: "row", gap: 10 },
+    effectsRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
     effectOption: {
       alignItems: "center",
       backgroundColor: palette.surface,
@@ -427,13 +501,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
       flex: 1,
       justifyContent: "center",
       minHeight: 48,
+      minWidth: 72,
       padding: 10,
     },
     effectLabel: {
       color: palette.text,
-      fontFamily: fonts.body,
+      fontFamily: fonts.bodySemiBold,
       fontSize: fs(13),
-      fontWeight: "600",
     },
     locked: { opacity: 0.5 },
   });

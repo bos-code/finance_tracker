@@ -11,9 +11,11 @@ import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -50,11 +52,14 @@ const STEPS = [
 export default function OnboardingScreen() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const { height } = useWindowDimensions();
   const { isBootstrapping, user } = useAuth();
   const [stepIndex, setStepIndex] = useState(0);
   const [isReady, setIsReady] = useState(UI_PREVIEW_ENABLED);
+  const [isFinishing, setIsFinishing] = useState(false);
   const step = STEPS[stepIndex];
   const isLast = stepIndex === STEPS.length - 1;
+  const compact = height < 760;
 
   useEffect(() => {
     if (UI_PREVIEW_ENABLED || isBootstrapping) return;
@@ -80,14 +85,19 @@ export default function OnboardingScreen() {
   }, [isBootstrapping, user]);
 
   const finish = async () => {
+    if (isFinishing) return;
+    setIsFinishing(true);
     try {
       await AsyncStorage.setItem(ONBOARDING_COMPLETE_KEY, "1");
+    } catch {
+      // Storage failure should not block entering the app.
     } finally {
       router.replace(user ? ROUTES.TABS_HOME : ROUTES.AUTH);
     }
   };
 
   const continueFlow = () => {
+    if (isFinishing) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     if (isLast) {
       void finish();
@@ -98,9 +108,25 @@ export default function OnboardingScreen() {
 
   if (!isReady) {
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={palette.textMuted} size="small" />
-      </View>
+      <SafeAreaView edges={["top", "bottom"]} style={styles.loading}>
+        <SignalThreads intensity="visible" />
+        <View style={styles.loadingMark}>
+          <MaterialCommunityIcons
+            color={palette.text}
+            name="finance"
+            size={24}
+          />
+        </View>
+        <Text style={styles.loadingTitle}>FINANCE TRACKER</Text>
+        <Text style={styles.loadingMeta}>JOHNDERA / PERSONAL LEDGER</Text>
+        <Text style={styles.loadingTagline}>Preparing your private record</Text>
+        <ActivityIndicator
+          accessibilityLabel="Preparing Finance Tracker"
+          color={palette.action}
+          size="small"
+          style={styles.loadingSpinner}
+        />
+      </SafeAreaView>
     );
   }
 
@@ -118,33 +144,61 @@ export default function OnboardingScreen() {
           </View>
           <View style={styles.brandCopy}>
             <Text style={styles.brandName}>FINANCE TRACKER</Text>
-            <Text style={styles.brandMeta}>PERSONAL LEDGER / MOBILE</Text>
+            <Text style={styles.brandMeta}>JOHNDERA / PERSONAL LEDGER</Text>
           </View>
           {!isLast ? (
             <Pressable
+              accessibilityLabel="Skip onboarding"
               accessibilityRole="button"
+              accessibilityState={{ disabled: isFinishing }}
+              disabled={isFinishing}
               onPress={() => void finish()}
               style={({ pressed }) => [
                 styles.skip,
-                { opacity: pressed ? 0.5 : 1 },
+                { opacity: isFinishing ? 0.45 : pressed ? 0.5 : 1 },
               ]}>
               <Text style={styles.skipText}>Skip</Text>
             </Pressable>
           ) : null}
         </View>
 
-        <View style={styles.main}>
-          <View style={styles.visualField}>
+        <ScrollView
+          bounces={false}
+          contentContainerStyle={[
+            styles.main,
+            compact ? styles.mainCompact : null,
+          ]}
+          showsVerticalScrollIndicator={false}
+          style={styles.mainScroll}>
+          <View
+            style={[
+              styles.visualField,
+              compact ? styles.visualFieldCompact : null,
+            ]}>
             <View
               style={[styles.visualThread, { backgroundColor: palette[step.signal] }]}
             />
-            <View style={styles.visualOrbitLarge} />
-            <View style={styles.visualOrbitSmall} />
-            <View style={styles.visualMark}>
+            <View
+              style={[
+                styles.visualOrbitLarge,
+                compact ? styles.visualOrbitLargeCompact : null,
+              ]}
+            />
+            <View
+              style={[
+                styles.visualOrbitSmall,
+                compact ? styles.visualOrbitSmallCompact : null,
+              ]}
+            />
+            <View
+              style={[
+                styles.visualMark,
+                compact ? styles.visualMarkCompact : null,
+              ]}>
               <MaterialCommunityIcons
                 color={palette.text}
                 name={step.icon}
-                size={32}
+                size={compact ? 26 : 32}
               />
             </View>
             <Text style={styles.visualIndex}>
@@ -157,7 +211,9 @@ export default function OnboardingScreen() {
               <View style={[styles.copyThread, { backgroundColor: palette[step.signal] }]} />
               <Text style={styles.eyebrow}>{step.eyebrow}</Text>
             </View>
-            <Text style={styles.title}>{step.title}</Text>
+            <Text maxFontSizeMultiplier={1.45} style={styles.title}>
+              {step.title}
+            </Text>
             <Text style={styles.body}>{step.body}</Text>
 
             <View style={styles.points}>
@@ -171,11 +227,18 @@ export default function OnboardingScreen() {
                 </View>
               ))}
             </View>
+
+            {isLast ? (
+              <Text style={styles.colophon}>CRAFTED BY JOHNDERA</Text>
+            ) : null}
           </View>
-        </View>
+        </ScrollView>
 
         <View style={styles.bottom}>
-          <View style={styles.progress}>
+          <View
+            accessible
+            accessibilityLabel={`Step ${stepIndex + 1} of ${STEPS.length}: ${step.title}`}
+            style={styles.progress}>
             {STEPS.map((item, index) => (
               <View
                 key={item.eyebrow}
@@ -190,16 +253,18 @@ export default function OnboardingScreen() {
           </View>
           <Pressable
             accessibilityRole="button"
+            accessibilityState={{ disabled: isFinishing, busy: isFinishing }}
+            disabled={isFinishing}
             onPress={continueFlow}
             style={({ pressed }) => [
               styles.continueButton,
-              { opacity: pressed ? 0.65 : 1 },
+              { opacity: isFinishing ? 0.65 : pressed ? 0.72 : 1 },
             ]}>
             <Text style={styles.continueText}>
               {isLast ? "Enter Finance Tracker" : "Continue"}
             </Text>
             <MaterialCommunityIcons
-              color={palette.onPrimary}
+              color={palette.onAction}
               name="arrow-right"
               size={18}
             />
@@ -216,7 +281,41 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "center",
     backgroundColor: palette.canvas,
     flex: 1,
+    gap: 6,
     justifyContent: "center",
+    paddingHorizontal: 24,
+  },
+  loadingMark: {
+    alignItems: "center",
+    backgroundColor: palette.surface,
+    borderColor: palette.lineStrong,
+    borderRadius: 16,
+    borderWidth: 1,
+    height: 52,
+    justifyContent: "center",
+    marginBottom: 8,
+    width: 52,
+  },
+  loadingTitle: {
+    color: palette.text,
+    fontFamily: fonts.ledger,
+    fontSize: fs(11),
+    letterSpacing: 1.1,
+  },
+  loadingMeta: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+    letterSpacing: 0.7,
+  },
+  loadingTagline: {
+    color: palette.textMuted,
+    fontFamily: fonts.editorialItalic,
+    fontSize: fs(14),
+    marginTop: 6,
+  },
+  loadingSpinner: {
+    marginTop: 14,
   },
   safeArea: { backgroundColor: palette.canvas, flex: 1 },
   container: {
@@ -232,6 +331,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 78,
+    paddingVertical: 10,
   },
   brandMark: {
     alignItems: "center",
@@ -256,14 +356,21 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(7),
     letterSpacing: 0.4,
   },
-  skip: { padding: 10 },
+  skip: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+    paddingHorizontal: 12,
+  },
   skipText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
-    fontWeight: "700",
   },
-  main: { flex: 1, justifyContent: "center", paddingVertical: 22 },
+  mainScroll: { flex: 1 },
+  main: { flexGrow: 1, justifyContent: "center", paddingVertical: 22 },
+  mainCompact: { paddingVertical: 14 },
   visualField: {
     alignSelf: "center",
     height: 176,
@@ -271,6 +378,10 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginBottom: 26,
     position: "relative",
     width: 220,
+  },
+  visualFieldCompact: {
+    height: 132,
+    marginBottom: 18,
   },
   visualThread: {
     height: 1,
@@ -290,6 +401,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     transform: [{ rotate: "-8deg" }],
     width: 164,
   },
+  visualOrbitLargeCompact: {
+    borderRadius: 62,
+    height: 124,
+    left: 48,
+    top: 4,
+    width: 124,
+  },
   visualOrbitSmall: {
     borderColor: withAlpha(palette.signalViolet, 0.34),
     borderRadius: 59,
@@ -300,6 +418,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     top: 29,
     transform: [{ rotate: "12deg" }],
     width: 118,
+  },
+  visualOrbitSmallCompact: {
+    borderRadius: 45,
+    height: 90,
+    left: 65,
+    top: 21,
+    width: 90,
   },
   visualMark: {
     alignItems: "center",
@@ -313,6 +438,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     position: "absolute",
     top: 50,
     width: 76,
+  },
+  visualMarkCompact: {
+    borderRadius: 22,
+    height: 62,
+    left: 79,
+    top: 35,
+    width: 62,
   },
   visualIndex: {
     bottom: 12,
@@ -352,6 +484,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderTopWidth: 1,
     flexDirection: "row",
     minHeight: 44,
+    paddingVertical: 8,
   },
   pointIndex: {
     color: palette.textQuiet,
@@ -362,25 +495,34 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   pointRule: { backgroundColor: palette.lineStrong, height: 1, marginRight: 10, width: 20 },
   pointText: {
     color: palette.textMuted,
+    flex: 1,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(10),
   },
-  bottom: { paddingBottom: 18 },
+  colophon: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(7),
+    letterSpacing: 1.1,
+    marginTop: 6,
+  },
+  bottom: { paddingBottom: 18, paddingTop: 10 },
   progress: { flexDirection: "row", gap: 7, marginBottom: 16 },
   progressTrack: { backgroundColor: palette.line, flex: 1, height: 2 },
   continueButton: {
     alignItems: "center",
-    backgroundColor: palette.text,
+    backgroundColor: palette.action,
     borderRadius: 15,
     flexDirection: "row",
     justifyContent: "center",
     minHeight: 54,
+    paddingHorizontal: 20,
   },
   continueText: {
-    color: palette.onPrimary,
-    fontFamily: fonts.body,
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "700",
     marginRight: 10,
   },
 });

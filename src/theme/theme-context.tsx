@@ -4,9 +4,11 @@ import {
   useMemo,
   type PropsWithChildren,
 } from "react";
+import { useColorScheme } from "react-native";
 
 import { useAppearanceStore } from "@/store/use-appearance-store";
 import {
+  DEFAULT_COLOR_MODE_ID,
   DEFAULT_EFFECTS_LEVEL,
   DEFAULT_FONT_FAMILY_ID,
   DEFAULT_FONT_SCALE_ID,
@@ -14,6 +16,7 @@ import {
   fontScaleValue,
   scaleLineHeight,
   scaleText,
+  type ColorModeId,
   type EffectsLevel,
   type FontFamilyId,
   type FontScaleId,
@@ -22,12 +25,17 @@ import { FONT_FAMILIES, type FontSet } from "@/theme/font-families";
 import {
   DEFAULT_THEME_ID,
   THEMES,
+  isThemeId,
+  resolveThemeVariant,
   type AppPalette,
   type ThemeId,
+  type ThemeVariant,
 } from "@/theme/themes";
 
 export type AppTheme = {
   id: ThemeId;
+  colorMode: ColorModeId;
+  resolvedMode: ThemeVariant;
   isDark: boolean;
   palette: AppPalette;
   fonts: FontSet;
@@ -44,38 +52,50 @@ export type AppTheme = {
 };
 
 export function buildTheme({
+  colorMode = DEFAULT_COLOR_MODE_ID,
   effects,
   fontFamilyId,
   fontScaleId,
+  systemScheme,
   themeId,
 }: {
+  colorMode?: ColorModeId;
   effects: EffectsLevel;
   fontFamilyId: FontFamilyId;
   fontScaleId: FontScaleId;
+  systemScheme?: "light" | "dark" | null;
   themeId: ThemeId;
 }): AppTheme {
-  const definition = THEMES[themeId];
+  const safeThemeId = isThemeId(themeId) ? themeId : DEFAULT_THEME_ID;
+  const definition = THEMES[safeThemeId];
+  const resolvedMode = resolveThemeVariant(safeThemeId, colorMode, systemScheme);
+  const palette = definition.modes[resolvedMode];
   const fontScale = fontScaleValue(fontScaleId);
   const effectiveEffects: EffectsLevel = definition.forceEffectsOff
     ? "off"
     : effects;
+  const safeFontFamilyId =
+    fontFamilyId in FONT_FAMILIES ? fontFamilyId : DEFAULT_FONT_FAMILY_ID;
 
   return {
+    colorMode,
     effects: effectiveEffects,
     effectsOpacity: effectsOpacity(effectiveEffects),
-    fontFamilyId,
+    fontFamilyId: safeFontFamilyId,
     fontScale,
     fontScaleId,
-    fonts: FONT_FAMILIES[fontFamilyId].fonts,
+    fonts: FONT_FAMILIES[safeFontFamilyId].fonts,
     fs: (size) => scaleText(size, fontScale),
-    id: themeId,
-    isDark: definition.isDark,
+    id: safeThemeId,
+    isDark: resolvedMode === "dark",
     lh: (fontSize, lineHeight) => scaleLineHeight(fontSize, lineHeight, fontScale),
-    palette: definition.palette,
+    palette,
+    resolvedMode,
   };
 }
 
 const DEFAULT_THEME: AppTheme = buildTheme({
+  colorMode: DEFAULT_COLOR_MODE_ID,
   effects: DEFAULT_EFFECTS_LEVEL,
   fontFamilyId: DEFAULT_FONT_FAMILY_ID,
   fontScaleId: DEFAULT_FONT_SCALE_ID,
@@ -85,14 +105,24 @@ const DEFAULT_THEME: AppTheme = buildTheme({
 const ThemeContext = createContext<AppTheme>(DEFAULT_THEME);
 
 export function ThemeProvider({ children }: PropsWithChildren) {
+  const systemScheme = useColorScheme();
   const themeId = useAppearanceStore((state) => state.themeId);
+  const colorMode = useAppearanceStore((state) => state.colorMode);
   const fontFamilyId = useAppearanceStore((state) => state.fontFamilyId);
   const fontScaleId = useAppearanceStore((state) => state.fontScaleId);
   const effects = useAppearanceStore((state) => state.effects);
 
   const theme = useMemo(
-    () => buildTheme({ effects, fontFamilyId, fontScaleId, themeId }),
-    [effects, fontFamilyId, fontScaleId, themeId],
+    () =>
+      buildTheme({
+        colorMode,
+        effects,
+        fontFamilyId,
+        fontScaleId,
+        systemScheme,
+        themeId,
+      }),
+    [colorMode, effects, fontFamilyId, fontScaleId, systemScheme, themeId],
   );
 
   return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;

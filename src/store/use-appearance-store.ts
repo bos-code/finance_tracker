@@ -5,12 +5,15 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import {
+  DEFAULT_COLOR_MODE_ID,
   DEFAULT_EFFECTS_LEVEL,
   DEFAULT_FONT_FAMILY_ID,
   DEFAULT_FONT_SCALE_ID,
+  isColorModeId,
   isEffectsLevel,
   isFontFamilyId,
   isFontScaleId,
+  type ColorModeId,
   type EffectsLevel,
   type FontFamilyId,
   type FontScaleId,
@@ -19,10 +22,12 @@ import { DEFAULT_THEME_ID, isThemeId, type ThemeId } from "@/theme/themes";
 
 type AppearanceState = {
   themeId: ThemeId;
+  colorMode: ColorModeId;
   fontFamilyId: FontFamilyId;
   fontScaleId: FontScaleId;
   effects: EffectsLevel;
   setThemeId: (themeId: ThemeId) => void;
+  setColorMode: (colorMode: ColorModeId) => void;
   setFontFamilyId: (fontFamilyId: FontFamilyId) => void;
   setFontScaleId: (fontScaleId: FontScaleId) => void;
   setEffects: (effects: EffectsLevel) => void;
@@ -30,11 +35,44 @@ type AppearanceState = {
 };
 
 const DEFAULTS = {
+  colorMode: DEFAULT_COLOR_MODE_ID,
   effects: DEFAULT_EFFECTS_LEVEL,
   fontFamilyId: DEFAULT_FONT_FAMILY_ID,
   fontScaleId: DEFAULT_FONT_SCALE_ID,
   themeId: DEFAULT_THEME_ID,
 } as const;
+
+export function migrateLegacyAppearance(saved: Record<string, unknown>) {
+  const next = { ...saved };
+
+  if (!isThemeId(next.themeId)) {
+    const legacyTheme = typeof next.themeId === "string" ? next.themeId : "";
+    if (legacyTheme === "obsidian") {
+      next.themeId = "aqua-ocean";
+      if (!isColorModeId(next.colorMode)) next.colorMode = "dark";
+    } else if (legacyTheme === "daylight") {
+      next.themeId = "aqua-ocean";
+      if (!isColorModeId(next.colorMode)) next.colorMode = "light";
+    } else if (legacyTheme === "midnight") {
+      next.themeId = "ink-mint";
+      if (!isColorModeId(next.colorMode)) next.colorMode = "dark";
+    } else if (legacyTheme === "contrast") {
+      next.themeId = "ink-mint";
+      if (!isColorModeId(next.colorMode)) next.colorMode = "dark";
+      next.effects = "off";
+    } else {
+      next.themeId = DEFAULT_THEME_ID;
+    }
+  }
+
+  if (!isFontFamilyId(next.fontFamilyId)) {
+    const legacyFont = typeof next.fontFamilyId === "string" ? next.fontFamilyId : "";
+    next.fontFamilyId =
+      legacyFont === "obsidian" ? "classic" : DEFAULT_FONT_FAMILY_ID;
+  }
+
+  return next;
+}
 
 // Static web rendering has no storage; hydrate straight to the defaults.
 const noStorage = {
@@ -53,36 +91,47 @@ export const useAppearanceStore = create<AppearanceState>()(
     (set) => ({
       ...DEFAULTS,
       reset: () => set({ ...DEFAULTS }),
+      setColorMode: (colorMode) => set({ colorMode }),
       setEffects: (effects) => set({ effects }),
       setFontFamilyId: (fontFamilyId) => set({ fontFamilyId }),
       setFontScaleId: (fontScaleId) => set({ fontScaleId }),
       setThemeId: (themeId) => set({ themeId }),
     }),
     {
-      name: "finance-tracker-appearance",
-      // An unknown stored value (older or newer app version) falls back to the
-      // default instead of crashing the whole UI.
       merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<AppearanceState>;
+        const raw = (persisted ?? {}) as Record<string, unknown>;
+        const migrated = migrateLegacyAppearance(raw);
         return {
           ...current,
-          effects: isEffectsLevel(saved.effects) ? saved.effects : current.effects,
-          fontFamilyId: isFontFamilyId(saved.fontFamilyId)
-            ? saved.fontFamilyId
+          colorMode: isColorModeId(migrated.colorMode)
+            ? migrated.colorMode
+            : current.colorMode,
+          effects: isEffectsLevel(migrated.effects)
+            ? migrated.effects
+            : current.effects,
+          fontFamilyId: isFontFamilyId(migrated.fontFamilyId)
+            ? migrated.fontFamilyId
             : current.fontFamilyId,
-          fontScaleId: isFontScaleId(saved.fontScaleId)
-            ? saved.fontScaleId
+          fontScaleId: isFontScaleId(migrated.fontScaleId)
+            ? migrated.fontScaleId
             : current.fontScaleId,
-          themeId: isThemeId(saved.themeId) ? saved.themeId : current.themeId,
+          themeId: isThemeId(migrated.themeId)
+            ? migrated.themeId
+            : current.themeId,
         };
       },
+      migrate: (persisted) =>
+        migrateLegacyAppearance((persisted ?? {}) as Record<string, unknown>),
+      name: "finance-tracker-appearance",
       partialize: (state) => ({
+        colorMode: state.colorMode,
         effects: state.effects,
         fontFamilyId: state.fontFamilyId,
         fontScaleId: state.fontScaleId,
         themeId: state.themeId,
       }),
       storage: createJSONStorage(() => storage),
+      version: 2,
     },
   ),
 );

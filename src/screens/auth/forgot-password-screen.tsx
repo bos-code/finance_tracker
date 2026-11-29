@@ -52,11 +52,19 @@ export function ForgotPasswordScreen() {
     }
   };
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace(ROUTES.AUTH as never);
+  };
+
   return (
     <AuthShell
       description="Enter your email and we will send you a link to choose a new password."
       eyebrow="RESET PASSWORD"
-      onBack={() => router.back()}
+      onBack={handleBack}
       title="Forgot password?">
       {isSuccess ? (
         <>
@@ -76,6 +84,14 @@ export function ForgotPasswordScreen() {
           <ActionButton
             label="Return to sign in"
             onPress={() => router.replace(ROUTES.AUTH as never)}
+          />
+          <ActionButton
+            label="Send another link"
+            onPress={() => {
+              setError(undefined);
+              setIsSuccess(false);
+            }}
+            tone="quiet"
           />
         </>
       ) : (

@@ -1,12 +1,12 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
-import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Keyboard, Platform, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -49,9 +49,17 @@ const TAB_META: Record<string, TabMeta> = {
   },
 };
 
-// The circle sits exactly behind the icon and ends above the label, so the
-// active tab's name is never covered.
-const ORBIT_SIZE = 38;
+export const TAB_BAR_CLEARANCE = 108;
+
+export function getTabBarClearance(bottomInset: number) {
+  return TAB_BAR_CLEARANCE + bottomInset;
+}
+
+const ROW_PADDING_H = 4;
+const ITEM_PADDING_TOP = 10;
+const ICON_SLOT_HEIGHT = 34;
+const PILL_WIDTH = 52;
+const PILL_HEIGHT = 34;
 
 function resolveLabel(routeName: string, title?: string) {
   if (title?.trim()) return title;
@@ -88,16 +96,19 @@ function TabBarItem({
         { opacity: pressed ? 0.68 : 1 },
       ]}>
       <View style={styles.itemInner}>
-        <MaterialCommunityIcons
-          color={focused ? palette.canvas : palette.textQuiet}
-          name={(focused ? activeIcon : icon) as never}
-          size={21}
-        />
+        <View style={styles.iconSlot}>
+          <MaterialCommunityIcons
+            color={focused ? palette.onAction : palette.textQuiet}
+            name={(focused ? activeIcon : icon) as never}
+            size={21}
+          />
+        </View>
         <Text
+          maxFontSizeMultiplier={1.25}
           numberOfLines={1}
           style={[
             styles.label,
-            { color: focused ? palette.text : palette.textQuiet },
+            focused ? styles.labelFocused : styles.labelUnfocused,
           ]}>
           {label}
         </Text>
@@ -115,27 +126,62 @@ export function FloatingTabBar({
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const [layoutWidth, setLayoutWidth] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const position = useSharedValue(state.index);
-  const slotWidth = layoutWidth > 0 ? layoutWidth / state.routes.length : 0;
+  const slotWidth = useSharedValue(0);
+  const hasLayout = useSharedValue(0);
 
   useEffect(() => {
-    position.value = reduceMotion
-      ? withTiming(state.index, { duration: 0 })
-      : withSpring(state.index, {
-          damping: 40,
-          stiffness: 500,
-          mass: 1,
-        });
+    if (Platform.OS !== "android") return;
+    const showSub = Keyboard.addListener("keyboardDidShow", () => {
+      setKeyboardVisible(true);
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      setKeyboardVisible(false);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const innerWidth = Math.max(0, layoutWidth - ROW_PADDING_H * 2);
+    const nextSlotWidth =
+      state.routes.length > 0 ? innerWidth / state.routes.length : 0;
+    slotWidth.set(nextSlotWidth);
+    hasLayout.set(nextSlotWidth > 0 ? 1 : 0);
+  }, [hasLayout, layoutWidth, slotWidth, state.routes.length]);
+
+  useEffect(() => {
+    if (reduceMotion) {
+      cancelAnimation(position);
+      position.set(withTiming(state.index, { duration: 0 }));
+      return;
+    }
+
+    position.set(
+      withSpring(state.index, {
+        damping: 36,
+        stiffness: 460,
+        mass: 1,
+      }),
+    );
   }, [position, reduceMotion, state.index]);
 
   const orbitStyle = useAnimatedStyle(() => ({
-    opacity: layoutWidth > 0 ? 1 : 0,
+    opacity: hasLayout.value,
     transform: [
       {
-        translateX: position.value * slotWidth + (slotWidth - ORBIT_SIZE) / 2,
+        translateX:
+          position.value * slotWidth.value + (slotWidth.value - PILL_WIDTH) / 2,
       },
     ],
   }));
+
+  if (Platform.OS === "android" && keyboardVisible) {
+    return null;
+  }
 
   return (
     <View
@@ -145,13 +191,18 @@ export function FloatingTabBar({
         { paddingBottom: Math.max(insets.bottom, 10) },
       ]}>
       <View style={styles.shell}>
-        <View style={styles.architecturalRule} />
         <View
-          onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}
+          onLayout={(event) => {
+            const nextWidth = event.nativeEvent.layout.width;
+            setLayoutWidth(nextWidth);
+            const innerWidth = Math.max(0, nextWidth - ROW_PADDING_H * 2);
+            const nextSlotWidth =
+              state.routes.length > 0 ? innerWidth / state.routes.length : 0;
+            slotWidth.set(nextSlotWidth);
+            hasLayout.set(nextSlotWidth > 0 ? 1 : 0);
+          }}
           style={styles.row}>
-          <Animated.View style={[styles.activeOrbit, orbitStyle]}>
-            <View style={styles.orbitInset} />
-          </Animated.View>
+          <Animated.View style={[styles.activeOrbit, orbitStyle]} />
 
           {state.routes.map((route, index) => {
             const { options } = descriptors[route.key];
@@ -220,44 +271,21 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     borderWidth: 1,
     overflow: "hidden",
   },
-  architecturalRule: {
-    backgroundColor: palette.lineStrong,
-    height: 1,
-    left: 28,
-    opacity: 0.55,
-    position: "absolute",
-    right: 28,
-    top: 13,
-  },
   row: {
-    alignItems: "center",
+    alignItems: "stretch",
     flexDirection: "row",
-    minHeight: 78,
-    paddingHorizontal: 4,
-    paddingTop: 5,
+    paddingHorizontal: ROW_PADDING_H,
     position: "relative",
   },
   activeOrbit: {
-    alignItems: "center",
-    backgroundColor: palette.text,
-    borderColor: palette.signalViolet,
+    backgroundColor: palette.action,
     borderCurve: "continuous",
-    borderRadius: ORBIT_SIZE / 2,
-    borderWidth: 1,
-    height: ORBIT_SIZE,
-    justifyContent: "center",
-    left: 4,
+    borderRadius: PILL_HEIGHT / 2,
+    height: PILL_HEIGHT,
+    left: ROW_PADDING_H,
     position: "absolute",
-    // Centred on the icon (measured): its bottom edge stops just above the label.
-    top: 13,
-    width: ORBIT_SIZE,
-  },
-  orbitInset: {
-    borderColor: withAlpha(palette.canvas, 0.24),
-    borderRadius: 12,
-    borderWidth: 1,
-    height: 24,
-    width: 24,
+    top: ITEM_PADDING_TOP + (ICON_SLOT_HEIGHT - PILL_HEIGHT) / 2,
+    width: PILL_WIDTH,
   },
   tabButton: {
     flex: 1,
@@ -266,17 +294,28 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
   },
   itemInner: {
     alignItems: "center",
-    gap: 9,
-    justifyContent: "center",
-    minHeight: 68,
+    gap: 6,
+    paddingBottom: 10,
     paddingHorizontal: 2,
-    paddingTop: 6,
+    paddingTop: ITEM_PADDING_TOP,
+  },
+  iconSlot: {
+    alignItems: "center",
+    height: ICON_SLOT_HEIGHT,
+    justifyContent: "center",
+    width: "100%",
   },
   label: {
-    fontFamily: fonts.body,
     // Capped so all five labels fit one line even at the largest text size.
     fontSize: Math.min(fs(11), 14),
-    fontWeight: "700",
     letterSpacing: 0.2,
+  },
+  labelFocused: {
+    color: palette.text,
+    fontFamily: fonts.bodySemiBold,
+  },
+  labelUnfocused: {
+    color: palette.textQuiet,
+    fontFamily: fonts.bodyMedium,
   },
 });

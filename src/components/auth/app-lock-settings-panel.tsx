@@ -34,12 +34,14 @@ function SecurityRow({
         />
       </View>
       <View style={styles.securityCopy}>
-        <Text style={styles.securityTitle}>{title}</Text>
+        <View style={styles.securityHeader}>
+          <Text style={styles.securityTitle}>{title}</Text>
+          <Text style={[styles.securityStatus, { color: signal }]}>
+            {status.toLocaleUpperCase()}
+          </Text>
+        </View>
         <Text style={styles.securityDescription}>{description}</Text>
       </View>
-      <Text style={[styles.securityStatus, { color: signal }]}>
-        {status.toLocaleUpperCase()}
-      </Text>
     </View>
   );
 }
@@ -282,6 +284,8 @@ export function AppLockSettingsPanel({
             </Text>
           </View>
           <Switch
+            accessibilityLabel={`Quick unlock with ${biometricLabel}`}
+            disabled={saving}
             ios_backgroundColor={palette.line}
             onValueChange={(value) => {
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -375,6 +379,7 @@ export function AppLockSettingsPanel({
         ) : null}
         {enabled && showPinComposer ? (
           <ActionButton
+            disabled={saving}
             label="Keep current PIN"
             onPress={resetPinEditor}
             tone="quiet"
@@ -383,6 +388,7 @@ export function AppLockSettingsPanel({
         {enabled && !showPinComposer ? (
           <>
             <ActionButton
+              disabled={saving}
               icon="lock-reset"
               label="Change PIN"
               onPress={() => {
@@ -394,6 +400,7 @@ export function AppLockSettingsPanel({
               tone="quiet"
             />
             <ActionButton
+              disabled={saving}
               icon="shield-off-outline"
               label="Turn off App Lock"
               onPress={handleDisable}
@@ -456,12 +463,18 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 12,
     width: 36,
   },
-  securityCopy: { flex: 1, gap: 4, marginRight: 10 },
+  securityCopy: { flex: 1, gap: 4, minWidth: 0 },
+  securityHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    justifyContent: "space-between",
+  },
   securityTitle: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
   },
   securityDescription: {
     color: palette.textQuiet,
@@ -470,7 +483,6 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     lineHeight: lh(9, 14),
   },
   securityStatus: {
-    alignSelf: "center",
     fontFamily: fonts.ledger,
     fontSize: fs(7),
   },
@@ -480,13 +492,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 62,
+    paddingVertical: 10,
   },
   biometricToggleCopy: { flex: 1, gap: 4, marginRight: 12 },
   biometricToggleLabel: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
   },
   biometricToggleDescription: {
     color: palette.textQuiet,
@@ -516,7 +528,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   pinStageActive: { borderColor: palette.lineStrong },
   pinStageComplete: { backgroundColor: withAlpha(palette.tint, 0.025) },
-  pinStageTopline: { flexDirection: "row", justifyContent: "space-between" },
+  pinStageTopline: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    justifyContent: "space-between",
+  },
   pinStageLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
@@ -553,9 +570,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   activeTitle: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
   },
   activeCopy: {
     color: palette.textQuiet,

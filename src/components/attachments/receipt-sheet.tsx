@@ -2,6 +2,7 @@ import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import * as WebBrowser from "expo-web-browser";
 import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   StyleSheet,
   Text,
@@ -41,6 +42,17 @@ function statusCopy(attachment: TransactionAttachmentContract) {
   if (attachment.upload_status === "failed") return "UPLOAD FAILED";
   if (attachment.upload_status === "uploading") return "UPLOAD INTERRUPTED";
   return "AWAITING UPLOAD";
+}
+
+function formatSheetDescription(transaction: Transaction | null) {
+  if (!transaction) {
+    return "Private documents attached to a ledger entry.";
+  }
+  const rawNote =
+    (transaction.note ?? "").replace(/\s+/g, " ").trim() || "Ledger entry";
+  const note =
+    rawNote.length > 56 ? `${rawNote.slice(0, 55).trimEnd()}…` : rawNote;
+  return `${note} · ${transaction.transaction_date}`;
 }
 
 export function ReceiptSheet({
@@ -201,11 +213,7 @@ export function ReceiptSheet({
 
   return (
     <FinanceSheet
-      description={
-        transaction
-          ? `${transaction.note || "Ledger entry"} · ${transaction.transaction_date}`
-          : "Private documents attached to a ledger entry."
-      }
+      description={formatSheetDescription(transaction)}
       onClose={onClose}
       title="Receipt vault"
       visible={visible}>
@@ -286,6 +294,7 @@ export function ReceiptSheet({
           {attachments.map((attachment) => {
             const active = activeAttachmentId === attachment.id;
             const ready = attachment.upload_status === "uploaded";
+            const actionDisabled = active || isBusy || !isOnline;
             return (
               <View key={attachment.id} style={styles.attachmentRow}>
                 <View
@@ -328,25 +337,72 @@ export function ReceiptSheet({
                   <View style={styles.fileActions}>
                     {ready ? (
                       <Pressable
+                        accessibilityLabel={`View ${attachment.original_filename}`}
                         accessibilityRole="button"
-                        disabled={active || isBusy || !isOnline}
-                        onPress={() => void openFile(attachment)}>
+                        accessibilityState={{
+                          busy: active,
+                          disabled: actionDisabled,
+                        }}
+                        disabled={actionDisabled}
+                        onPress={() => void openFile(attachment)}
+                        style={({ pressed }) => [
+                          styles.fileActionButton,
+                          {
+                            opacity: actionDisabled
+                              ? 0.38
+                              : pressed
+                                ? 0.58
+                                : 1,
+                          },
+                        ]}>
                         <Text style={styles.fileAction}>VIEW</Text>
                       </Pressable>
                     ) : (
                       <Pressable
+                        accessibilityLabel={`Retry ${attachment.original_filename}`}
                         accessibilityRole="button"
-                        disabled={active || isBusy}
-                        onPress={() => void retryFile(attachment)}>
+                        accessibilityState={{
+                          busy: active,
+                          disabled: actionDisabled,
+                        }}
+                        disabled={actionDisabled}
+                        onPress={() => void retryFile(attachment)}
+                        style={({ pressed }) => [
+                          styles.fileActionButton,
+                          {
+                            opacity: actionDisabled
+                              ? 0.38
+                              : pressed
+                                ? 0.58
+                                : 1,
+                          },
+                        ]}>
                         <Text style={styles.fileAction}>RETRY</Text>
                       </Pressable>
                     )}
                     <Pressable
+                      accessibilityLabel={`Delete ${attachment.original_filename}`}
                       accessibilityRole="button"
-                      disabled={active || isBusy || !isOnline}
-                      onPress={() => confirmRemove(attachment)}>
+                      accessibilityState={{
+                        busy: active,
+                        disabled: actionDisabled,
+                      }}
+                      disabled={actionDisabled}
+                      onPress={() => confirmRemove(attachment)}
+                      style={({ pressed }) => [
+                        styles.fileActionButton,
+                        {
+                          opacity: actionDisabled ? 0.38 : pressed ? 0.58 : 1,
+                        },
+                      ]}>
                       <Text style={styles.deleteAction}>DELETE</Text>
                     </Pressable>
+                    {active ? (
+                      <ActivityIndicator
+                        color={palette.textMuted}
+                        size="small"
+                      />
+                    ) : null}
                   </View>
                 </View>
               </View>
@@ -388,7 +444,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     top: 0,
     width: 1,
   },
-  privacyCopy: { flex: 1, gap: 4 },
+  privacyCopy: { flex: 1, gap: 4, minWidth: 0 },
   privacyTitle: {
     color: palette.textMuted,
     fontFamily: fonts.ledger,
@@ -454,12 +510,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 12,
     width: 42,
   },
-  fileCopy: { flex: 1, gap: 5 },
+  fileCopy: { flex: 1, gap: 5, minWidth: 0 },
   fileName: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "700",
   },
   fileMeta: {
     color: palette.textQuiet,
@@ -473,7 +528,20 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(10),
     lineHeight: lh(10, 14),
   },
-  fileActions: { flexDirection: "row", gap: 18, marginTop: 3 },
+  fileActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 3,
+  },
+  fileActionButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+    paddingHorizontal: 10,
+  },
   fileAction: {
     color: palette.textMuted,
     fontFamily: fonts.ledger,

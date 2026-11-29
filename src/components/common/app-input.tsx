@@ -1,5 +1,13 @@
+import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
+import { radii, spacing, touchTarget } from "@/theme/tokens";
 import { forwardRef } from "react";
-import { Text, TextInput, View, type TextInputProps } from "react-native";
+import {
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+} from "react-native";
 
 type AppInputProps = TextInputProps & {
   label: string;
@@ -7,22 +15,57 @@ type AppInputProps = TextInputProps & {
 };
 
 export const AppInput = forwardRef<TextInput, AppInputProps>(
-  ({ label, error, ...props }, ref) => {
+  ({ label, error, placeholderTextColor, style, ...props }, ref) => {
+    const { palette } = useTheme();
+    const styles = useStyles(createStyles);
+
     return (
       <View>
-        <Text className="mb-2 text-sm font-medium text-slate-700">{label}</Text>
+        <Text style={styles.label}>{label}</Text>
         <TextInput
           ref={ref}
-          placeholderTextColor="#94a3b8"
-          className={`rounded-xl border bg-white px-4 py-3 text-base text-slate-900 ${
-            error ? "border-red-400" : "border-slate-300"
-          }`}
+          placeholderTextColor={placeholderTextColor ?? palette.textQuiet}
+          style={[styles.input, error ? styles.inputError : null, style]}
           {...props}
         />
-        {error ? <Text className="mt-1 text-xs text-red-500">{error}</Text> : null}
+        {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
     );
   },
 );
 
 AppInput.displayName = "AppInput";
+
+const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+  StyleSheet.create({
+  label: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodyMedium,
+    fontSize: fs(14),
+    lineHeight: lh(14, 20),
+    marginBottom: spacing[2],
+  },
+  input: {
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.lineStrong,
+    borderCurve: "continuous",
+    borderRadius: radii.medium,
+    borderWidth: 1,
+    color: palette.text,
+    fontFamily: fonts.body,
+    fontSize: fs(16),
+    minHeight: touchTarget.min,
+    paddingHorizontal: spacing[4],
+    paddingVertical: spacing[3],
+  },
+  inputError: {
+    borderColor: palette.expense,
+  },
+  error: {
+    color: palette.expense,
+    fontFamily: fonts.body,
+    fontSize: fs(12),
+    lineHeight: lh(12, 16),
+    marginTop: spacing[1],
+  },
+});

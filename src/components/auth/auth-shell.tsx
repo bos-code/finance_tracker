@@ -1,6 +1,8 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { SignalThreads } from "@/components/visuals/signal-threads";
+import { ROUTES } from "@/navigation/route-names";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import type { ReactNode } from "react";
 import {
   KeyboardAvoidingView,
@@ -28,13 +30,24 @@ export function AuthShell({
 }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+
+  const handleBack = () => {
+    if (!onBack) return;
+    if (router.canGoBack()) {
+      onBack();
+      return;
+    }
+    router.replace(ROUTES.AUTH as never);
+  };
+
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.safeArea}>
       <SignalThreads intensity="visible" />
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.fill}>
         <ScrollView
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
           contentContainerStyle={styles.scrollContent}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
@@ -55,7 +68,7 @@ export function AuthShell({
               <Pressable
                 accessibilityLabel="Go back"
                 accessibilityRole="button"
-                onPress={onBack}
+                onPress={handleBack}
                 style={({ pressed }) => [
                   styles.backButton,
                   { opacity: pressed ? 0.56 : 1 },
@@ -134,9 +147,9 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderColor: palette.line,
     borderRadius: 12,
     borderWidth: 1,
-    height: 40,
+    height: 48,
     justifyContent: "center",
-    width: 40,
+    width: 48,
   },
   heading: { gap: 10, paddingBottom: 22, paddingTop: 22 },
   eyebrowRow: { alignItems: "center", flexDirection: "row", gap: 10 },

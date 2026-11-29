@@ -10,6 +10,7 @@ import { CustomCalendar } from "@/components/ui/custom-calendar";
 import { SaveFeedback } from "@/components/ui/save-feedback";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
+import { useOffline } from "@/context/offline-context";
 import { useAuth } from "@/hooks/use-auth";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
@@ -27,16 +28,26 @@ import { formatMoney, type DisplayCurrency } from "@/utils/money";
 import { MAX_MONETARY_AMOUNT, parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Modal,
+  PixelRatio,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable } from "@/components/ui/pressable";
 
 type GoalFilter = "all" | "active" | "completed";
@@ -165,6 +176,52 @@ function compactGoalDate(date: string | null) {
     .toLocaleUpperCase();
 }
 
+function GoalProgressBar({
+  color,
+  hasSaved,
+  progress,
+}: {
+  color: string;
+  hasSaved: boolean;
+  progress: number;
+}) {
+  const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
+  const targetRatio = Math.max(0, Math.min(1, hasSaved ? Math.max(progress, 0.01) : progress));
+  const animatedRatio = useSharedValue(targetRatio);
+
+  useEffect(() => {
+    animatedRatio.set(
+      reduceMotion
+        ? targetRatio
+        : withTiming(targetRatio, {
+            duration: 320,
+            easing: Easing.out(Easing.cubic),
+          }),
+    );
+  }, [animatedRatio, reduceMotion, targetRatio]);
+
+  const animatedBarStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.max(0, Math.min(1, animatedRatio.value)) }],
+  }));
+
+  return (
+    <View
+      accessibilityLabel={`${Math.round(progress * 100)} percent funded`}
+      accessibilityRole="progressbar"
+      accessibilityValue={{ max: 100, min: 0, now: Math.round(progress * 100) }}
+      style={styles.progressTrack}>
+      <Animated.View
+        style={[
+          styles.progressValue,
+          { backgroundColor: color },
+          animatedBarStyle,
+        ]}
+      />
+    </View>
+  );
+}
+
 function GoalLedgerRow({
   goal,
   onAddFunds,
@@ -206,7 +263,7 @@ function GoalLedgerRow({
           />
         </View>
         <View style={styles.goalTitleGroup}>
-          <Text numberOfLines={1} style={styles.goalTitle}>
+          <Text numberOfLines={2} style={styles.goalTitle}>
             {goal.title}
           </Text>
           <Text style={[styles.goalStatus, { color: statusColor }]}>
@@ -214,7 +271,7 @@ function GoalLedgerRow({
           </Text>
         </View>
         <View style={styles.goalDateGroup}>
-          <Text style={styles.goalDateLabel}>TARGET</Text>
+          <Text style={styles.goalDateLabel}>DUE</Text>
           <Text style={styles.goalDate}>{compactGoalDate(goal.target_date)}</Text>
         </View>
       </View>
@@ -226,13 +283,13 @@ function GoalLedgerRow({
       ) : null}
 
       <View style={styles.goalAmounts}>
-        <View>
+        <View style={styles.goalAmountColumn}>
           <Text style={styles.amountLabel}>RESERVED</Text>
           <Text style={styles.amountValue}>
             {formatGoalAmount(goal.saved_amount, goal.currency_code)}
           </Text>
         </View>
-        <View style={styles.goalAmountRight}>
+        <View style={[styles.goalAmountColumn, styles.goalAmountRight]}>
           <Text style={styles.amountLabel}>TARGET</Text>
           <Text style={styles.amountValue}>
             {formatGoalAmount(goal.target_amount, goal.currency_code)}
@@ -240,21 +297,11 @@ function GoalLedgerRow({
         </View>
       </View>
 
-      <View
-        accessibilityLabel={`${Math.round(progress * 100)} percent funded`}
-        accessibilityRole="progressbar"
-        accessibilityValue={{ max: 100, min: 0, now: Math.round(progress * 100) }}
-        style={styles.progressTrack}>
-        <View
-          style={[
-            styles.progressValue,
-            {
-              backgroundColor: goal.color,
-              width: `${Math.max(progress * 100, goal.saved_amount > 0 ? 1 : 0)}%`,
-            },
-          ]}
-        />
-      </View>
+      <GoalProgressBar
+        color={goal.color}
+        hasSaved={goal.saved_amount > 0}
+        progress={progress}
+      />
       <View style={styles.progressMeta}>
         <Text style={styles.progressPercent}>{Math.round(progress * 100)}%</Text>
         <Text style={styles.progressRemaining}>
@@ -273,7 +320,7 @@ function GoalLedgerRow({
               styles.goalPrimaryAction,
               { opacity: pressed ? 0.62 : 1 },
             ]}>
-            <MaterialCommunityIcons color={palette.onPrimary} name="plus" size={15} />
+            <MaterialCommunityIcons color={palette.onAction} name="plus" size={15} />
             <Text style={styles.goalPrimaryActionText}>Add funds</Text>
           </Pressable>
         ) : null}
@@ -300,7 +347,6 @@ function GoalLedgerRow({
         <Pressable
           accessibilityLabel={`Delete ${goal.title}`}
           accessibilityRole="button"
-          hitSlop={8}
           onPress={onDelete}
           style={({ pressed }) => [
             styles.goalDeleteAction,
@@ -318,8 +364,10 @@ function GoalLedgerRow({
 }
 
 export function GoalsScreen() {
-  const { palette } = useTheme();
+  const { fs, palette } = useTheme();
   const styles = useStyles(createStyles);
+  const insets = useSafeAreaInsets();
+  const { isOnline } = useOffline();
   const { user } = useAuth();
   const currency = useAppStore((state) => state.currency);
   const { workspace } = useWorkspace();
@@ -357,13 +405,28 @@ export function GoalsScreen() {
     [goals],
   );
   const completedGoals = goals.length - activeGoals.length;
-  const selectedCurrencySaved = useMemo(
-    () =>
-      goals
-        .filter((goal) => goal.currency_code === currency.code)
-        .reduce((sum, goal) => sum + goal.saved_amount, 0),
+  const currencyGoals = useMemo(
+    () => goals.filter((goal) => goal.currency_code === currency.code),
     [currency.code, goals],
   );
+  const selectedCurrencySaved = useMemo(
+    () => currencyGoals.reduce((sum, goal) => sum + goal.saved_amount, 0),
+    [currencyGoals],
+  );
+  const selectedCurrencyTarget = useMemo(
+    () => currencyGoals.reduce((sum, goal) => sum + goal.target_amount, 0),
+    [currencyGoals],
+  );
+  const formattedReserveAmount = formatMoney(selectedCurrencySaved, currency);
+  const systemFontScale = PixelRatio.getFontScale();
+  const androidReserveFontSize =
+    Platform.OS === "android"
+      ? formattedReserveAmount.length > 14 || systemFontScale >= 1.5
+        ? fs(28)
+        : formattedReserveAmount.length > 10
+          ? fs(34)
+          : undefined
+      : undefined;
   const nearestGoal = useMemo(
     () =>
       [...activeGoals]
@@ -645,7 +708,10 @@ export function GoalsScreen() {
     <Screen backgroundColor={palette.canvas} className="px-0">
       <SignalThreads intensity="quiet" />
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 116 + insets.bottom },
+        ]}
         contentInsetAdjustmentBehavior="automatic"
         refreshControl={
           <RefreshControl
@@ -672,28 +738,53 @@ export function GoalsScreen() {
               styles.addButton,
               { opacity: pressed ? 0.62 : 1 },
             ]}>
-            <MaterialCommunityIcons color={palette.onPrimary} name="plus" size={20} />
+            <MaterialCommunityIcons color={palette.onAction} name="plus" size={20} />
           </Pressable>
         </View>
+
+        {!isOnline ? (
+          <View accessibilityRole="text" style={styles.offlineBanner}>
+            <View style={styles.offlineSignal} />
+            <MaterialCommunityIcons
+              color={palette.warning}
+              name="wifi-off"
+              size={16}
+            />
+            <Text style={styles.offlineBannerText}>
+              Offline — showing saved goals. Reconnect to create or update plans.
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.reservePanel}>
           <View style={styles.reserveThread} />
           <Text style={styles.reserveLabel}>RESERVED CAPITAL / {currency.code}</Text>
           <Text
-            accessibilityLabel={`Reserved in ${currency.code}, ${formatMoney(selectedCurrencySaved, currency)}`}
+            accessibilityLabel={`Reserved in ${currency.code}, ${formattedReserveAmount}`}
             adjustsFontSizeToFit
-            numberOfLines={1}
-            style={styles.reserveAmount}>
-            {formatMoney(selectedCurrencySaved, currency)}
+            minimumFontScale={0.55}
+            numberOfLines={Platform.OS === "android" ? 2 : 1}
+            style={[
+              styles.reserveAmount,
+              androidReserveFontSize != null
+                ? { fontSize: androidReserveFontSize }
+                : null,
+            ]}>
+            {formattedReserveAmount}
           </Text>
           <View style={styles.reserveMeta}>
             <Text style={styles.reserveMetaText}>
-              Across {goals.filter((goal) => goal.currency_code === currency.code).length} {currency.code} {goals.filter((goal) => goal.currency_code === currency.code).length === 1 ? "plan" : "plans"}
+              {currencyGoals.length} {currency.code}{" "}
+              {currencyGoals.length === 1 ? "plan" : "plans"}
             </Text>
-            <View style={styles.reserveMetaRule} />
-            <Text style={styles.reserveMetaText}>
-              {nearestGoal ? `Next · ${nearestGoal.title}` : "No dated target"}
-            </Text>
+            {selectedCurrencyTarget > 0 ? (
+              <>
+                <View style={styles.reserveMetaRule} />
+                <Text style={styles.reserveMetaText}>
+                  {formatMoney(selectedCurrencyTarget, currency)} target
+                </Text>
+              </>
+            ) : null}
           </View>
         </View>
 
@@ -754,7 +845,9 @@ export function GoalsScreen() {
           />
         ) : filteredGoals.length === 0 ? (
           <StatePanel
+            actionLabel="Show all"
             description="Choose another filter or create a new plan."
+            onAction={() => setFilter("all")}
             title="No goals in this view"
           />
         ) : (
@@ -1022,23 +1115,32 @@ export function GoalsScreen() {
         statusBarTranslucent
         transparent
         visible={calendarOpen}>
-        <Pressable
-          onPress={() => setCalendarOpen(false)}
-          style={styles.calendarScrim}>
-          <Pressable onPress={() => undefined}>
-            <CustomCalendar
-              onClose={() => setCalendarOpen(false)}
-              onSelectDate={(targetDate) =>
-                setForm((current) => ({
-                  ...current,
-                  targetDate,
-                  hasTargetDate: true,
-                }))
-              }
-              selectedDate={form.targetDate}
+        <View style={styles.calendarScrim}>
+          <ScrollView
+            bounces={false}
+            contentContainerStyle={styles.calendarScrollContent}
+            showsVerticalScrollIndicator={false}>
+            <Pressable
+              accessibilityLabel="Close calendar"
+              accessibilityRole="button"
+              onPress={() => setCalendarOpen(false)}
+              style={styles.calendarBackdrop}
             />
-          </Pressable>
-        </Pressable>
+            <View style={styles.calendarCardWrap}>
+              <CustomCalendar
+                onClose={() => setCalendarOpen(false)}
+                onSelectDate={(targetDate) =>
+                  setForm((current) => ({
+                    ...current,
+                    targetDate,
+                    hasTargetDate: true,
+                  }))
+                }
+                selectedDate={form.targetDate}
+              />
+            </View>
+          </ScrollView>
+        </View>
       </Modal>
 
       <SaveFeedback
@@ -1059,7 +1161,6 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   content: {
     alignSelf: "center",
     maxWidth: 720,
-    paddingBottom: 150,
     paddingHorizontal: 20,
     width: "100%",
   },
@@ -1067,23 +1168,48 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   headingCopy: { flex: 1 },
   addButton: {
     alignItems: "center",
-    backgroundColor: palette.text,
+    backgroundColor: palette.action,
     borderRadius: 14,
-    height: 46,
+    height: 48,
     justifyContent: "center",
     marginLeft: 16,
-    width: 46,
+    minHeight: 48,
+    minWidth: 48,
+    width: 48,
+  },
+  offlineBanner: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.line,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  offlineSignal: {
+    alignSelf: "stretch",
+    backgroundColor: palette.warning,
+    width: 2,
+  },
+  offlineBannerText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    lineHeight: lh(11, 16),
   },
   reservePanel: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,
-    minHeight: 176,
-    paddingBottom: 24,
+    paddingBottom: 18,
   },
   reserveThread: {
     backgroundColor: palette.signalViolet,
     height: 1,
-    marginBottom: 18,
+    marginBottom: 14,
     width: 72,
   },
   reserveLabel: {
@@ -1096,17 +1222,20 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(42),
+    fontVariant: ["tabular-nums"],
     letterSpacing: -1,
-    marginTop: 9,
+    marginTop: 8,
   },
   reserveMeta: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 10,
-    marginTop: 17,
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 12,
   },
   reserveMetaText: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(10),
   },
@@ -1116,7 +1245,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "center",
     flexDirection: "row",
     gap: 12,
-    minHeight: 72,
+    minHeight: 48,
   },
   listHeaderText: {
     color: palette.textMuted,
@@ -1151,7 +1280,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 12,
     width: 40,
   },
-  goalTitleGroup: { flex: 1, gap: 5, marginRight: 10 },
+  goalTitleGroup: { flex: 1, gap: 5, marginRight: 10, minWidth: 0 },
   goalTitle: {
     color: palette.text,
     fontFamily: fonts.display,
@@ -1162,7 +1291,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(7),
     letterSpacing: 0.55,
   },
-  goalDateGroup: { alignItems: "flex-end", gap: 5 },
+  goalDateGroup: { alignItems: "flex-end", flexShrink: 0, gap: 5 },
   goalDateLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
@@ -1183,8 +1312,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   goalAmounts: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
     justifyContent: "space-between",
     marginTop: 20,
+  },
+  goalAmountColumn: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   goalAmountRight: { alignItems: "flex-end" },
   amountLabel: {
@@ -1198,16 +1333,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.ledger,
     fontSize: fs(11),
+    fontVariant: ["tabular-nums"],
   },
   progressTrack: {
     backgroundColor: palette.line,
-    height: 2,
+    borderRadius: 2,
+    height: 4,
     marginTop: 15,
     overflow: "hidden",
   },
-  progressValue: { height: 2 },
+  progressValue: {
+    borderRadius: 2,
+    height: 4,
+    transformOrigin: "left",
+    width: "100%",
+  },
   progressMeta: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
     marginTop: 8,
   },
@@ -1215,41 +1359,54 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.textMuted,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
+    fontVariant: ["tabular-nums"],
   },
   progressRemaining: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(9),
   },
   goalActions: {
     alignItems: "center",
+    columnGap: 12,
     flexDirection: "row",
-    gap: 15,
+    flexWrap: "wrap",
     marginTop: 18,
+    rowGap: 8,
   },
   goalPrimaryAction: {
     alignItems: "center",
-    backgroundColor: palette.text,
+    backgroundColor: palette.action,
     borderRadius: 12,
     flexDirection: "row",
     gap: 6,
-    minHeight: 38,
-    paddingHorizontal: 13,
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
   goalPrimaryActionText: {
-    color: palette.onPrimary,
-    fontFamily: fonts.body,
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(10),
-    fontWeight: "700",
   },
-  goalTextAction: { minHeight: 38, justifyContent: "center" },
+  goalTextAction: {
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 10,
+  },
   goalTextActionLabel: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(10),
-    fontWeight: "700",
   },
-  goalDeleteAction: { marginLeft: "auto", padding: 8 },
+  goalDeleteAction: {
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: "auto",
+    minHeight: 48,
+    minWidth: 48,
+  },
   formPreview: {
     alignItems: "center",
     borderBottomColor: palette.line,
@@ -1270,7 +1427,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 12,
     width: 42,
   },
-  formPreviewCopy: { flex: 1, gap: 5 },
+  formPreviewCopy: { flex: 1, gap: 5, minWidth: 0 },
   formPreviewTitle: {
     color: palette.text,
     fontFamily: fonts.display,
@@ -1282,8 +1439,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(7),
     letterSpacing: 0.4,
   },
-  amountFields: { flexDirection: "row", gap: 16 },
-  amountField: { flex: 1 },
+  amountFields: { flexDirection: "column", gap: 12 },
+  amountField: { width: "100%" },
   dateControl: {
     alignItems: "center",
     borderBottomColor: palette.lineStrong,
@@ -1291,7 +1448,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     minHeight: 64,
   },
-  dateCopy: { flex: 1, gap: 6 },
+  dateCopy: { flex: 1, gap: 6, minWidth: 0 },
   controlLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
@@ -1303,21 +1460,26 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.body,
     fontSize: fs(13),
   },
-  controlTextButton: { padding: 10 },
+  controlTextButton: {
+    justifyContent: "center",
+    minHeight: 48,
+    paddingHorizontal: 10,
+  },
   controlTextButtonLabel: {
     color: palette.textQuiet,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(10),
-    fontWeight: "700",
   },
   controlIconButton: {
     alignItems: "center",
     borderColor: palette.line,
     borderRadius: 11,
     borderWidth: 1,
-    height: 38,
+    height: 48,
     justifyContent: "center",
-    width: 38,
+    minHeight: 48,
+    minWidth: 48,
+    width: 48,
   },
   pickerGroup: { gap: 11 },
   iconGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -1326,23 +1488,27 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderColor: palette.line,
     borderRadius: 12,
     borderWidth: 1,
-    height: 42,
+    height: 48,
     justifyContent: "center",
-    width: 42,
+    minHeight: 48,
+    minWidth: 48,
+    width: 48,
   },
   iconOptionSelected: {
     backgroundColor: palette.text,
     borderColor: palette.text,
   },
-  signalOptions: { flexDirection: "row", gap: 8 },
+  signalOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   signalOption: {
     alignItems: "center",
     borderColor: palette.line,
     borderRadius: 11,
     borderWidth: 1,
-    height: 40,
+    height: 48,
     justifyContent: "center",
-    width: 40,
+    minHeight: 48,
+    minWidth: 48,
+    width: 48,
   },
   signalOptionSelected: { borderColor: palette.textMuted },
   signalOptionLine: { height: 1, width: 22 },
@@ -1360,7 +1526,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingBottom: 18,
   },
   contributionThread: { marginRight: 14, width: 1 },
-  contributionCopy: { flex: 1, gap: 6 },
+  contributionCopy: { flex: 1, gap: 6, minWidth: 0 },
   contributionTitle: {
     color: palette.text,
     fontFamily: fonts.display,
@@ -1376,20 +1542,32 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderColor: palette.line,
     borderRadius: 999,
     borderWidth: 1,
-    minHeight: 38,
     justifyContent: "center",
+    minHeight: 48,
     paddingHorizontal: 14,
   },
   quickAmountText: {
     color: palette.textMuted,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
+    fontVariant: ["tabular-nums"],
   },
   calendarScrim: {
-    alignItems: "center",
     backgroundColor: withAlpha(palette.black, 0.82),
     flex: 1,
+  },
+  calendarScrollContent: {
+    alignItems: "center",
+    flexGrow: 1,
     justifyContent: "center",
     paddingHorizontal: 18,
+    paddingVertical: 24,
+  },
+  calendarBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  calendarCardWrap: {
+    maxWidth: 420,
+    width: "100%",
   },
 });

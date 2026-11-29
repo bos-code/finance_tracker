@@ -15,12 +15,15 @@ import { useFinalizeTransactionDraft } from "@/hooks/use-finalize-transaction-dr
 import { useTransactionDrafts } from "@/hooks/use-transaction-drafts";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { backendErrorMessage } from "@/services/backend/errors";
+import { ROUTES } from "@/navigation/route-names";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,6 +34,13 @@ import { Pressable } from "@/components/ui/pressable";
 function fieldText(draft: TransactionDraftContract, fieldName: string) {
   const value = draft.extracted_fields[fieldName]?.value;
   return value === null || value === undefined ? "—" : String(value);
+}
+
+function formatDraftAmount(draft: TransactionDraftContract) {
+  const raw = draft.extracted_fields.amount?.value;
+  if (raw === null || raw === undefined || raw === "") return "—";
+  const num = Number(raw);
+  return Number.isFinite(num) ? num.toLocaleString() : String(raw);
 }
 
 function draftCurrency(draft: TransactionDraftContract) {
@@ -75,7 +85,7 @@ function DraftReadyCard({
 
       <View style={styles.amountRow}>
         <Text style={styles.amount}>
-          {currency} {fieldText(draft, "amount")}
+          {currency} {formatDraftAmount(draft)}
         </Text>
         <Text style={styles.type}>{fieldText(draft, "type")}</Text>
       </View>
@@ -220,6 +230,15 @@ export function DraftFinalizationScreen() {
       <SignalThreads intensity="quiet" />
       <ScrollView
         contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="automatic"
+        refreshControl={
+          <RefreshControl
+            colors={[palette.textMuted]}
+            onRefresh={() => void draftsQuery.refetch()}
+            refreshing={draftsQuery.isRefetching}
+            tintColor={palette.textMuted}
+          />
+        }
         showsVerticalScrollIndicator={false}>
         <Pressable
           accessibilityLabel="Return to profile"
@@ -275,6 +294,10 @@ export function DraftFinalizationScreen() {
 
         {draftsQuery.isLoading ? (
           <View style={styles.statePanel}>
+            <ActivityIndicator
+              color={palette.textMuted}
+              style={styles.loadingSpinner}
+            />
             <Text style={styles.stateTitle}>Loading ready drafts</Text>
             <Text style={styles.stateCopy}>
               Checking the current workspace confirmation queue.
@@ -299,6 +322,12 @@ export function DraftFinalizationScreen() {
               Review extracted fields first. Complete drafts move here only after
               every required field has been confirmed.
             </Text>
+            <ActionButton
+              icon="text-box-search-outline"
+              label="Review drafts"
+              onPress={() => router.push(ROUTES.DRAFTS as never)}
+              tone="quiet"
+            />
           </View>
         ) : (
           <View style={styles.list}>
@@ -328,7 +357,7 @@ export function DraftFinalizationScreen() {
           <>
             <View style={styles.rateSummary}>
               <Text style={styles.rateAmount}>
-                {draftCurrency(selectedDraft)} {fieldText(selectedDraft, "amount")}
+                {draftCurrency(selectedDraft)} {formatDraftAmount(selectedDraft)}
               </Text>
               <Text style={styles.rateDirection}>
                 ORIGINAL → {baseCurrency} BASE
@@ -376,8 +405,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flexDirection: "row",
     gap: 7,
-    minHeight: 38,
-    paddingHorizontal: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
   backLabel: {
     color: palette.textQuiet,
@@ -401,12 +430,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     backgroundColor: withAlpha(palette.signalAmber, 0.08),
     borderColor: withAlpha(palette.signalAmber, 0.28),
   },
-  connectionCopy: { flex: 1, gap: 4 },
+  connectionCopy: { flex: 1, gap: 4, minWidth: 0 },
   connectionTitle: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(13),
-    fontWeight: "700",
   },
   connectionDescription: {
     color: palette.textQuiet,
@@ -454,6 +482,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   cardTopline: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   readyGroup: { alignItems: "center", flexDirection: "row", gap: 7 },
@@ -471,6 +501,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   sourceLabel: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.6,
@@ -478,13 +509,16 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   amountRow: {
     alignItems: "baseline",
     flexDirection: "row",
-    gap: 10,
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   amount: {
     color: palette.text,
+    flexShrink: 1,
     fontFamily: fonts.display,
     fontSize: fs(25),
+    fontVariant: ["tabular-nums"],
   },
   type: {
     color: palette.textMuted,
@@ -497,7 +531,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(12),
     lineHeight: lh(12, 18),
   },
-  detailGrid: { flexDirection: "row", gap: 10 },
+  detailGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   detailItem: {
     backgroundColor: palette.surfaceRaised,
     borderColor: palette.line,
@@ -505,6 +539,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flex: 1,
     gap: 4,
+    minWidth: 130,
     padding: 11,
   },
   detailLabel: {
@@ -528,11 +563,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   currencyStatus: {
     color: palette.textQuiet,
+    flex: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.6,
+    marginRight: 8,
   },
   currencyStatusManual: { color: palette.signalAmber },
+  loadingSpinner: { alignSelf: "flex-start" },
   statePanel: {
     backgroundColor: palette.surface,
     borderColor: palette.line,
@@ -564,6 +602,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(22),
+    fontVariant: ["tabular-nums"],
   },
   rateDirection: {
     color: palette.signalAmber,

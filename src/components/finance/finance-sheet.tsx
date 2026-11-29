@@ -1,8 +1,9 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -34,6 +35,32 @@ export function FinanceSheet({
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardHeight(0);
+      return;
+    }
+
+    const showEvent =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const showSubscription = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSubscription = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, [visible]);
+
   const content = scroll ? (
     <ScrollView
       contentContainerStyle={styles.scrollContent}
@@ -52,7 +79,13 @@ export function FinanceSheet({
       statusBarTranslucent
       transparent
       visible={visible}>
-      <View style={styles.modal}>
+      <View
+        style={[
+          styles.modal,
+          Platform.OS === "android" && keyboardHeight > 0
+            ? { paddingBottom: keyboardHeight }
+            : null,
+        ]}>
         <Pressable
           accessibilityLabel="Close sheet"
           accessibilityRole="button"
@@ -68,14 +101,16 @@ export function FinanceSheet({
               {
                 // A real pixel cap: a percentage does nothing here because the
                 // parent has no fixed height, which let tall sheets run off screen.
-                maxHeight: Math.round(windowHeight * 0.92),
-                paddingBottom: Math.max(insets.bottom, 18),
+                maxHeight: Math.max(
+                  240,
+                  Math.round(windowHeight * 0.92) - keyboardHeight,
+                ),
+                paddingBottom:
+                  keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 18),
               },
             ]}>
-            <View style={styles.handle} />
             <View style={styles.header}>
               <View style={styles.headerCopy}>
-                <Text style={styles.eyebrow}>FINANCE TRACKER</Text>
                 <Text style={styles.title}>{title}</Text>
                 {description ? (
                   <Text style={styles.description}>{description}</Text>
@@ -84,7 +119,6 @@ export function FinanceSheet({
               <Pressable
                 accessibilityLabel="Close"
                 accessibilityRole="button"
-                hitSlop={8}
                 onPress={onClose}
                 style={({ pressed }) => [
                   styles.close,
@@ -93,7 +127,7 @@ export function FinanceSheet({
                 <MaterialCommunityIcons
                   color={palette.textMuted}
                   name="close"
-                  size={19}
+                  size={21}
                 />
               </Pressable>
             </View>
@@ -107,57 +141,48 @@ export function FinanceSheet({
 
 const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
-  modal: { flex: 1, justifyContent: "flex-end" },
-  scrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: withAlpha(palette.black, 0.76),
-  },
-  sheet: {
-    backgroundColor: palette.surface,
-    borderColor: palette.lineStrong,
-    borderCurve: "continuous",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: 1,
-    overflow: "hidden",
-  },
-  handle: {
-    alignSelf: "center",
-    backgroundColor: palette.lineStrong,
-    borderRadius: 2,
-    height: 3,
-    marginTop: 10,
-    width: 38,
-  },
-  header: {
-    alignItems: "flex-start",
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    flexDirection: "row",
-    padding: 20,
-  },
-  headerCopy: { flex: 1, gap: 5, paddingRight: 16 },
-  eyebrow: {
-    color: palette.textMuted,
-    fontFamily: fonts.ledger,
-    fontSize: fs(11),
-    letterSpacing: 0.8,
-  },
-  title: { color: palette.text, fontFamily: fonts.display, fontSize: fs(24) },
-  description: {
-    color: palette.textMuted,
-    fontFamily: fonts.body,
-    fontSize: fs(13),
-    lineHeight: lh(13, 19),
-  },
-  close: {
-    alignItems: "center",
-    borderColor: palette.line,
-    borderRadius: 12,
-    borderWidth: 1,
-    height: 38,
-    justifyContent: "center",
-    width: 38,
-  },
-  scrollContent: { gap: 20, padding: 20, paddingBottom: 8 },
-});
+    modal: { flex: 1, justifyContent: "flex-end" },
+    scrim: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: withAlpha(palette.black, 0.76),
+    },
+    sheet: {
+      backgroundColor: palette.surface,
+      borderColor: palette.lineStrong,
+      borderCurve: "continuous",
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      borderWidth: 1,
+      overflow: "hidden",
+    },
+    header: {
+      alignItems: "flex-start",
+      borderBottomColor: palette.line,
+      borderBottomWidth: 1,
+      flexDirection: "row",
+      padding: 20,
+    },
+    headerCopy: { flex: 1, gap: 5, minWidth: 0, paddingRight: 12 },
+    title: {
+      color: palette.text,
+      fontFamily: fonts.display,
+      fontSize: fs(24),
+      lineHeight: lh(24, 30),
+    },
+    description: {
+      color: palette.textMuted,
+      fontFamily: fonts.body,
+      fontSize: fs(13),
+      lineHeight: lh(13, 19),
+    },
+    close: {
+      alignItems: "center",
+      borderRadius: 24,
+      justifyContent: "center",
+      marginRight: -8,
+      marginTop: -6,
+      minHeight: 48,
+      minWidth: 48,
+    },
+    scrollContent: { gap: 20, padding: 20, paddingBottom: 8 },
+  });

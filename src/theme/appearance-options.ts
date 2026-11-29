@@ -1,10 +1,25 @@
 /**
- * Text size and effect options. Pure functions, no React Native imports.
- *
- * The app's original styles used very small type (6–11px for about 150 labels).
- * `readableSize` lifts that floor for everyone, and the user's text size setting
- * scales on top of it.
+ * Text size, colour mode, font family, and effect options. Pure functions,
+ * no React Native imports.
  */
+
+export type ColorModeId = "auto" | "light" | "dark" | "system";
+
+export const COLOR_MODES: readonly {
+  id: ColorModeId;
+  label: string;
+}[] = [
+  { id: "auto", label: "Theme" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+  { id: "system", label: "System" },
+];
+
+export const DEFAULT_COLOR_MODE_ID: ColorModeId = "auto";
+
+export function isColorModeId(value: unknown): value is ColorModeId {
+  return COLOR_MODES.some((mode) => mode.id === value);
+}
 
 export type FontScaleId = "standard" | "large" | "larger" | "largest";
 
@@ -29,16 +44,22 @@ export function fontScaleValue(id: FontScaleId) {
   return FONT_SCALES.find((scale) => scale.id === id)?.value ?? 1;
 }
 
-export type FontFamilyId = "obsidian" | "clean" | "classic" | "readable";
+export type FontFamilyId =
+  | "signature-ocean"
+  | "clean"
+  | "classic"
+  | "readable"
+  | "mono";
 
 export const FONT_FAMILY_IDS: readonly FontFamilyId[] = [
-  "obsidian",
+  "signature-ocean",
   "clean",
   "classic",
   "readable",
+  "mono",
 ];
 
-export const DEFAULT_FONT_FAMILY_ID: FontFamilyId = "obsidian";
+export const DEFAULT_FONT_FAMILY_ID: FontFamilyId = "signature-ocean";
 
 export function isFontFamilyId(value: unknown): value is FontFamilyId {
   return FONT_FAMILY_IDS.includes(value as FontFamilyId);
@@ -53,8 +74,8 @@ export const EFFECT_LEVELS: readonly {
   opacity: number;
 }[] = [
   { id: "off", label: "Off", opacity: 0 },
-  { id: "subtle", label: "Subtle", opacity: 0.2 },
-  { id: "full", label: "Full", opacity: 0.62 },
+  { id: "subtle", label: "Subtle", opacity: 0.18 },
+  { id: "full", label: "Full", opacity: 0.35 },
 ];
 
 export const DEFAULT_EFFECTS_LEVEL: EffectsLevel = "subtle";

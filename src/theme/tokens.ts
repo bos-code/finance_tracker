@@ -12,19 +12,30 @@ export const spacing = {
 
 export const radii = {
   small: 10,
-  medium: 16,
-  large: 24,
-  sheet: 28,
+  medium: 14,
+  large: 20,
+  sheet: 26,
   round: 999,
 } as const;
 
+export const touchTarget = {
+  min: 48,
+  gap: 8,
+} as const;
+
 export const motion = {
-  quick: 140,
-  standard: 220,
-  deliberate: 360,
+  press: 90,
+  quick: 160,
+  standard: 240,
+  sheet: 320,
+  effects: 180,
+  pressScale: 0.97,
   spring: {
-    damping: 40,
-    stiffness: 500,
-    mass: 1,
+    dampingRatio: 1,
+    duration: 280,
+  },
+  springGentle: {
+    dampingRatio: 0.92,
+    duration: 320,
   },
 } as const;

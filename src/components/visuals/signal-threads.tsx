@@ -27,27 +27,28 @@ export function SignalThreads({ intensity = "quiet" }: SignalThreadsProps) {
   const phase = useSharedValue(0);
 
   useEffect(() => {
-    if (reduceMotion) {
-      phase.value = 0;
+    if (reduceMotion || effectsOpacity <= 0) {
+      cancelAnimation(phase);
+      phase.set(0);
       return;
     }
 
-    phase.value = withRepeat(withTiming(1, { duration: 14000 }), -1, true);
+    phase.set(withRepeat(withTiming(1, { duration: 14000 }), -1, true));
     return () => cancelAnimation(phase);
-  }, [phase, reduceMotion]);
+  }, [effectsOpacity, phase, reduceMotion]);
 
   // The user's "background effects" setting decides how strong the layer is.
   const layerOpacity = Math.min(
-    1,
-    effectsOpacity * (intensity === "visible" ? 1.45 : 1),
+    0.4,
+    effectsOpacity * (intensity === "visible" ? 1.05 : 0.78),
   );
 
   const motionStyle = useAnimatedStyle(() => ({
     opacity: layerOpacity,
     transform: [
-      { translateX: interpolate(phase.value, [0, 1], [-10, 14]) },
-      { translateY: interpolate(phase.value, [0, 1], [4, -8]) },
-      { rotate: `${interpolate(phase.value, [0, 1], [-1.5, 1.5])}deg` },
+      { translateX: interpolate(phase.value, [0, 1], [-8, 10]) },
+      { translateY: interpolate(phase.value, [0, 1], [3, -6]) },
+      { rotate: `${interpolate(phase.value, [0, 1], [-1.2, 1.2])}deg` },
     ],
   }));
 
@@ -81,39 +82,39 @@ const createStyles = ({ palette }: AppTheme) =>
     borderWidth: 1,
     height: 150,
     position: "absolute",
-    right: -170,
+    right: -180,
     width: 500,
   },
   threadAmber: {
-    borderColor: withAlpha(palette.signalAmber, 0.24),
-    top: 28,
+    borderColor: withAlpha(palette.signalAmber, 0.18),
+    top: 92,
     transform: [{ rotate: "-8deg" }],
   },
   threadViolet: {
-    borderColor: withAlpha(palette.signalViolet, 0.2),
-    top: 54,
+    borderColor: withAlpha(palette.signalViolet, 0.15),
+    top: 120,
     transform: [{ rotate: "-4deg" }],
   },
   threadCyan: {
-    borderColor: withAlpha(palette.signalCyan, 0.16),
-    top: 82,
+    borderColor: withAlpha(palette.signalCyan, 0.12),
+    top: 148,
     transform: [{ rotate: "1deg" }],
   },
   verticalSignal: {
-    backgroundColor: withAlpha(palette.signalMoss, 0.3),
-    height: 74,
+    backgroundColor: withAlpha(palette.signalMoss, 0.2),
+    height: 58,
     position: "absolute",
-    right: 26,
-    top: 0,
+    right: 14,
+    top: 96,
     width: 1,
   },
   signalNode: {
-    backgroundColor: palette.signalAmber,
+    backgroundColor: withAlpha(palette.signalAmber, 0.45),
     borderRadius: 3,
     height: 5,
     position: "absolute",
-    right: 24,
-    top: 72,
+    right: 12,
+    top: 152,
     width: 5,
   },
 });
