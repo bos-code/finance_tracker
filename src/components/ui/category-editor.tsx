@@ -6,7 +6,6 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import {
-  Easing,
   Modal,
   Platform,
   ScrollView,
@@ -17,6 +16,7 @@ import {
 } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
