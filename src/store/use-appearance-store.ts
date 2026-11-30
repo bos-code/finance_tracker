@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -138,17 +138,10 @@ export const useAppearanceStore = create<AppearanceState>()(
 
 /** True once saved appearance settings have been read, so the first paint is right. */
 export function useAppearanceHydrated() {
-  const [hydrated, setHydrated] = useState(() =>
-    useAppearanceStore.persist.hasHydrated(),
+  return useSyncExternalStore(
+    (onStoreChange) =>
+      useAppearanceStore.persist.onFinishHydration(onStoreChange),
+    () => useAppearanceStore.persist.hasHydrated(),
+    () => true,
   );
-
-  useEffect(() => {
-    if (useAppearanceStore.persist.hasHydrated()) {
-      setHydrated(true);
-      return;
-    }
-    return useAppearanceStore.persist.onFinishHydration(() => setHydrated(true));
-  }, []);
-
-  return hydrated;
 }

@@ -123,20 +123,20 @@ function KeyButton({
     }
 
     if (!reduceMotion) {
-      scale.value = withSpring(isPinMode ? 0.95 : 0.92, { damping: 12 });
+      scale.set(withSpring(isPinMode ? 0.95 : 0.92, { damping: 12 }));
     } else {
-      scale.value = 1;
+      scale.set(1);
     }
-    opacity.value = withTiming(0.82, { duration: 100 });
+    opacity.set(withTiming(0.82, { duration: 100 }));
   };
 
   const handlePressOut = () => {
     if (!reduceMotion) {
-      scale.value = withSpring(1);
+      scale.set(withSpring(1));
     } else {
-      scale.value = 1;
+      scale.set(1);
     }
-    opacity.value = withTiming(1, { duration: 100 });
+    opacity.set(withTiming(1, { duration: 100 }));
   };
 
   return (

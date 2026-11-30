@@ -1,6 +1,6 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import * as WebBrowser from "expo-web-browser";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -94,11 +94,14 @@ export function ReceiptSheet({
     retryMutation.isPending ||
     deleteMutation.isPending;
 
-  useEffect(() => {
+  const resetKey = `${visible}:${transaction?.id ?? ""}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
     setActionError(null);
     setProgress(null);
     setActiveAttachmentId(null);
-  }, [visible, transaction?.id]);
+  }
 
   const uploadFile = async () => {
     if (!transaction || !workspace || !user?.uid) return;

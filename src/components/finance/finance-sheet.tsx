@@ -36,12 +36,10 @@ export function FinanceSheet({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const activeKeyboardHeight = visible ? keyboardHeight : 0;
 
   useEffect(() => {
-    if (!visible) {
-      setKeyboardHeight(0);
-      return;
-    }
+    if (!visible) return;
 
     const showEvent =
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -82,8 +80,8 @@ export function FinanceSheet({
       <View
         style={[
           styles.modal,
-          Platform.OS === "android" && keyboardHeight > 0
-            ? { paddingBottom: keyboardHeight }
+          Platform.OS === "android" && activeKeyboardHeight > 0
+            ? { paddingBottom: activeKeyboardHeight }
             : null,
         ]}>
         <Pressable
@@ -103,10 +101,10 @@ export function FinanceSheet({
                 // parent has no fixed height, which let tall sheets run off screen.
                 maxHeight: Math.max(
                   240,
-                  Math.round(windowHeight * 0.92) - keyboardHeight,
+                  Math.round(windowHeight * 0.92) - activeKeyboardHeight,
                 ),
                 paddingBottom:
-                  keyboardHeight > 0 ? 12 : Math.max(insets.bottom, 18),
+                  activeKeyboardHeight > 0 ? 12 : Math.max(insets.bottom, 18),
               },
             ]}>
             <View style={styles.header}>
@@ -143,7 +141,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
     modal: { flex: 1, justifyContent: "flex-end" },
     scrim: {
-      ...StyleSheet.absoluteFillObject,
+      ...StyleSheet.absoluteFill,
       backgroundColor: withAlpha(palette.black, 0.76),
     },
     sheet: {

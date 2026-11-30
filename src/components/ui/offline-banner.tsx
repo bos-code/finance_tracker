@@ -51,9 +51,12 @@ export function OfflineBanner() {
   const [rendered, setRendered] = useState(visible);
   const progress = useSharedValue(visible ? 1 : 0);
 
+  if (visible && !rendered) {
+    setRendered(true);
+  }
+
   useEffect(() => {
     if (visible) {
-      setRendered(true);
       if (reduceMotion) {
         cancelAnimation(progress);
         progress.set(1);
@@ -66,8 +69,8 @@ export function OfflineBanner() {
     if (reduceMotion) {
       cancelAnimation(progress);
       progress.set(0);
-      setRendered(false);
-      return;
+      const timer = setTimeout(() => setRendered(false), 0);
+      return () => clearTimeout(timer);
     }
 
     progress.set(withTiming(0, { duration: 200 }));

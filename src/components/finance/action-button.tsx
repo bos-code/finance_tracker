@@ -54,13 +54,13 @@ export function ActionButton({
 
   const handlePressIn = () => {
     if (unavailable) return;
-    scale.value = withTiming(motion.pressScale, { duration: motion.press });
-    opacity.value = withTiming(0.84, { duration: motion.press });
+    scale.set(withTiming(motion.pressScale, { duration: motion.press }));
+    opacity.set(withTiming(0.84, { duration: motion.press }));
   };
 
   const handlePressOut = () => {
-    scale.value = withTiming(1, { duration: motion.press });
-    opacity.value = withTiming(1, { duration: motion.press });
+    scale.set(withTiming(1, { duration: motion.press }));
+    opacity.set(withTiming(1, { duration: motion.press }));
   };
 
   return (

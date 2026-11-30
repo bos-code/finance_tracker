@@ -12,7 +12,7 @@ import { isValidEmail } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { type ComponentRef, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   ScrollView,
@@ -120,9 +120,9 @@ export function AuthScreen() {
   );
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const emailRef = useRef<TextInput | null>(null);
-  const passwordRef = useRef<TextInput | null>(null);
-  const confirmPasswordRef = useRef<TextInput | null>(null);
+  const emailRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const confirmPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const chooseMode = (nextMode: Mode) => {
     if (isSubmitting || nextMode === mode) return;

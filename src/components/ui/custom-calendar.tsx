@@ -69,14 +69,14 @@ function DayButton({
       }}
       onPressIn={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(0.9, { damping: 16, stiffness: 260 });
+          scale.set(withSpring(0.9, { damping: 16, stiffness: 260 }));
         }
       }}
       onPressOut={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(1, { damping: 16, stiffness: 260 });
+          scale.set(withSpring(1, { damping: 16, stiffness: 260 }));
         } else {
-          scale.value = 1;
+          scale.set(1);
         }
       }}
       style={styles.dayPressable}>

@@ -39,7 +39,7 @@ import { parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ComponentRef, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
@@ -149,7 +149,7 @@ export function HomeScreen() {
   const effectiveFontScale = Math.max(osFontScale, appFontScale);
   const isLargeFontScale = effectiveFontScale >= 1.45;
   const isHighOsScale = osFontScale >= 1.45;
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const composerSectionYRef = useRef(0);
   const currency = useAppStore((state) => state.currency);
   const {
@@ -233,33 +233,30 @@ export function HomeScreen() {
   const firstName = user?.fullName?.trim().split(/\s+/)[0] || "there";
   const monthLabel = now.toLocaleDateString("en-US", { month: "long" });
 
-  const closeDrawer = useCallback(() => setActiveDrawer("none"), []);
-  const openDrawer = useCallback((drawer: DrawerType) => {
+  const closeDrawer = () => setActiveDrawer("none");
+  const openDrawer = (drawer: DrawerType) => {
     Keyboard.dismiss();
     setActiveDrawer(drawer);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, []);
-  const jumpToComposer = useCallback(() => {
+  };
+  const jumpToComposer = () => {
     scrollViewRef.current?.scrollTo({
       y: Math.max(0, composerSectionYRef.current - 12),
       animated: true,
     });
     openDrawer("amount");
-  }, [openDrawer]);
-  const closeFeedback = useCallback(() => {
+  };
+  const closeFeedback = () => {
     setFeedback((current) => ({ ...current, visible: false }));
-  }, []);
+  };
 
-  const switchType = useCallback(
-    (nextType: TransactionType) => {
-      setType(nextType);
-      const categories =
-        nextType === "Expenditure" ? expCategories : revCategories;
-      setCategoryId(categories[0]?.id ?? "");
-      void Haptics.selectionAsync();
-    },
-    [expCategories, revCategories],
-  );
+  const switchType = (nextType: TransactionType) => {
+    setType(nextType);
+    const categories =
+      nextType === "Expenditure" ? expCategories : revCategories;
+    setCategoryId(categories[0]?.id ?? "");
+    void Haptics.selectionAsync();
+  };
 
   const formatSaveError = useCallback((error: unknown) => {
     if (!error) return "The transaction could not be saved.";
@@ -412,10 +409,10 @@ export function HomeScreen() {
     }
   };
 
-  const viewTransactions = useCallback(() => {
+  const viewTransactions = () => {
     setFeedback((current) => ({ ...current, visible: false }));
     router.push(ROUTES.TABS_CALENDAR as never);
-  }, []);
+  };
 
   const workspaceUnavailable =
     !workspace && (workspaceLoading || Boolean(workspaceError));

@@ -1564,7 +1564,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingVertical: 24,
   },
   calendarBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   calendarCardWrap: {
     maxWidth: 420,

@@ -58,12 +58,22 @@ export function TelegramConnectionPanel() {
 
   // The webhook creates the connection; polling notices it and we clear the
   // now-useless code.
+  const [didHapticForLinkId, setDidHapticForLinkId] = useState<string | null>(
+    null,
+  );
+  if (linked && linkCode) {
+    setLinkCode(null);
+  }
+
   useEffect(() => {
-    if (linked && linkCode) {
-      setLinkCode(null);
+    if (linked && linked.id !== didHapticForLinkId) {
+      const timer = setTimeout(() => {
+        setDidHapticForLinkId(linked.id);
+      }, 0);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return () => clearTimeout(timer);
     }
-  }, [linked, linkCode]);
+  }, [didHapticForLinkId, linked]);
 
   const generate = async () => {
     try {

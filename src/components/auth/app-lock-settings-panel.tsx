@@ -5,7 +5,7 @@ import { useAppLock } from "@/context/app-lock-context";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Alert, StyleSheet, Switch, Text, View } from "react-native";
 
 function SecurityRow({
@@ -110,16 +110,19 @@ export function AppLockSettingsPanel({
   const [editingPin, setEditingPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [prevOpen, setPrevOpen] = useState(false);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  if (isOpen && !prevOpen) {
+    setPrevOpen(true);
     setPinDraft("");
     setConfirmDraft("");
     setBiometricsDraft(useBiometrics && isBiometricsSupported);
     setEditingPin(!enabled);
     setError(null);
     setSaving(false);
-  }, [enabled, isBiometricsSupported, isOpen, useBiometrics]);
+  } else if (!isOpen && prevOpen) {
+    setPrevOpen(false);
+  }
 
   const biometricIcon = biometricLabel.toLocaleLowerCase().includes("face")
     ? "face-recognition"

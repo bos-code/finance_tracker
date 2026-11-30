@@ -61,6 +61,7 @@ export const WorkspaceContext = createContext<WorkspaceContextValue | undefined>
 
 export function WorkspaceProvider({ children }: PropsWithChildren) {
   const { user } = useAuth();
+  const userId = user?.uid ?? null;
   const [bootstrap, setBootstrap] = useState<FinanceWorkspaceBootstrap | null>(
     UI_PREVIEW_ENABLED ? previewBootstrap : null,
   );
@@ -76,7 +77,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!user?.uid) {
+    if (!userId) {
       setBootstrap(null);
       setErrorCode(null);
       setIsLoading(false);
@@ -91,30 +92,36 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
 
     setIsLoading(true);
     try {
-      const next = await getFinanceWorkspace(user.uid);
+      const next = await getFinanceWorkspace(userId);
       await applyBootstrap(next);
-      void setCachedWorkspace(user.uid, next).catch(() => {
+      void setCachedWorkspace(userId, next).catch(() => {
         console.warn("[workspace] Could not refresh the local workspace cache.");
       });
       setErrorCode(null);
     } catch (error) {
       const backendError = toBackendError(error);
-      const cached = await getCachedWorkspace(user.uid);
+      const cached = await getCachedWorkspace(userId);
       if (cached) await applyBootstrap(cached);
       else setBootstrap(null);
       setErrorCode(backendError.code);
     } finally {
       setIsLoading(false);
     }
-  }, [applyBootstrap, user?.uid]);
+  }, [applyBootstrap, userId]);
 
   useEffect(() => {
-    void refresh();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void refresh();
+    });
+    return () => {
+      active = false;
+    };
   }, [refresh]);
 
   const setBaseCurrency = useCallback(
     async (currencyCode: string) => {
-      if (!user?.uid || !bootstrap) {
+      if (!userId || !bootstrap) {
         throw new Error("Your personal workspace is not ready yet.");
       }
       const currency = CURRENCY_OPTIONS.find(
@@ -144,7 +151,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
       };
       await applyBootstrap(next);
       if (!UI_PREVIEW_ENABLED) {
-        void setCachedWorkspace(user.uid, next).catch(() => {
+        void setCachedWorkspace(userId, next).catch(() => {
           console.warn("[workspace] Could not refresh the local workspace cache.");
         });
         void supabaseUpdateUserSettings({ currency: currency.id }).catch(() => {
@@ -152,7 +159,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         });
       }
     },
-    [applyBootstrap, bootstrap, user?.uid],
+    [applyBootstrap, bootstrap, userId],
   );
 
   const accounts = bootstrap?.accounts ?? EMPTY_ACCOUNTS;

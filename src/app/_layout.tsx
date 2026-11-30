@@ -28,7 +28,6 @@ function ThemedShell() {
     <View style={{ backgroundColor: palette.canvas, flex: 1 }}>
       <OfflineBanner />
       <Stack
-        initialRouteName="onboarding"
         screenOptions={{
           animation: "fade",
           contentStyle: { backgroundColor: palette.canvas },

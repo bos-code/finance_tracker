@@ -7,7 +7,7 @@ import { ROUTES } from "@/navigation/route-names";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { useRef, useState } from "react";
+import { type ComponentRef, useRef, useState } from "react";
 import {
   Keyboard,
   StyleSheet,
@@ -65,7 +65,7 @@ export function UpdatePasswordScreen() {
   const [fieldErrors, setFieldErrors] = useState<PasswordFieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSuccess, setIsSuccess] = useState(false);
-  const confirmPasswordRef = useRef<TextInput | null>(null);
+  const confirmPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const handleBack = () => {
     if (router.canGoBack()) {

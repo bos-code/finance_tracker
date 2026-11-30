@@ -126,6 +126,10 @@ export function AppLockProvider({ children }: PropsWithChildren) {
 
     let mounted = true;
     const loadSecurePin = async () => {
+      await Promise.resolve();
+      if (!mounted) return;
+      setSecureStorageLoaded(false);
+
       if (Platform.OS === "web") {
         if (legacyPin != null) setLegacyPin(null);
         if (mounted) {
@@ -185,7 +189,6 @@ export function AppLockProvider({ children }: PropsWithChildren) {
       }
     };
 
-    setSecureStorageLoaded(false);
     void loadSecurePin();
     return () => {
       mounted = false;
@@ -323,16 +326,16 @@ export function AppLockProvider({ children }: PropsWithChildren) {
 
   const enableLock = useCallback(
     async (nextPin: string, shouldUseBiometrics: boolean) => {
-      if (!user?.uid) throw new Error("Sign in to enable App Lock.");
+      if (!currentUserId) throw new Error("Sign in to enable App Lock.");
       if (!isValidPin(nextPin)) throw new Error("Enter a valid 4-digit PIN.");
       if (!secureStorageAvailable) {
         throw new Error("Secure storage is unavailable on this device.");
       }
 
-      await SecureStore.setItemAsync(securePinKey(user.uid), nextPin);
+      await SecureStore.setItemAsync(securePinKey(currentUserId), nextPin);
       setSecurePin(nextPin);
       skipNextAutoLockRef.current = true;
-      setAppLockOwnerUserId(user.uid);
+      setAppLockOwnerUserId(currentUserId);
       setAppLockUseBiometrics(
         Boolean(shouldUseBiometrics && isBiometricsSupported),
       );
@@ -340,19 +343,19 @@ export function AppLockProvider({ children }: PropsWithChildren) {
       setLocked(false);
     },
     [
+      currentUserId,
       isBiometricsSupported,
       secureStorageAvailable,
       setAppLockEnabled,
       setAppLockOwnerUserId,
       setAppLockUseBiometrics,
-      user?.uid,
     ],
   );
 
   const disableLock = useCallback(async () => {
     try {
-      if (user?.uid && secureStorageAvailable) {
-        await SecureStore.deleteItemAsync(securePinKey(user.uid));
+      if (currentUserId && secureStorageAvailable) {
+        await SecureStore.deleteItemAsync(securePinKey(currentUserId));
       }
     } finally {
       setAppLockEnabled(false);
@@ -364,26 +367,26 @@ export function AppLockProvider({ children }: PropsWithChildren) {
       await AsyncStorage.removeItem(LEGACY_STORAGE_USE_BIOMETRICS);
     }
   }, [
+    currentUserId,
     secureStorageAvailable,
     setAppLockEnabled,
     setAppLockOwnerUserId,
     setAppLockUseBiometrics,
     setLegacyPin,
-    user?.uid,
   ]);
 
   const updatePin = useCallback(
     async (nextPin: string) => {
-      if (!user?.uid) throw new Error("Sign in to update App Lock.");
+      if (!currentUserId) throw new Error("Sign in to update App Lock.");
       if (!isValidPin(nextPin)) throw new Error("Enter a valid 4-digit PIN.");
       if (!secureStorageAvailable) {
         throw new Error("Secure storage is unavailable on this device.");
       }
-      await SecureStore.setItemAsync(securePinKey(user.uid), nextPin);
+      await SecureStore.setItemAsync(securePinKey(currentUserId), nextPin);
       setSecurePin(nextPin);
-      setAppLockOwnerUserId(user.uid);
+      setAppLockOwnerUserId(currentUserId);
     },
-    [secureStorageAvailable, setAppLockOwnerUserId, user?.uid],
+    [currentUserId, secureStorageAvailable, setAppLockOwnerUserId],
   );
 
   const setUseBiometrics = useCallback(

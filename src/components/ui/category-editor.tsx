@@ -122,14 +122,14 @@ function IconChip({
       }}
       onPressIn={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(0.9, { damping: 15, stiffness: 250 });
+          scale.set(withSpring(0.9, { damping: 15, stiffness: 250 }));
         }
       }}
       onPressOut={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(1, { damping: 15, stiffness: 250 });
+          scale.set(withSpring(1, { damping: 15, stiffness: 250 }));
         } else {
-          scale.value = 1;
+          scale.set(1);
         }
       }}>
       <Animated.View
@@ -181,14 +181,14 @@ function ColorChip({
       }}
       onPressIn={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(0.88, { damping: 15, stiffness: 250 });
+          scale.set(withSpring(0.88, { damping: 15, stiffness: 250 }));
         }
       }}
       onPressOut={() => {
         if (!reduceMotion) {
-          scale.value = withSpring(1, { damping: 15, stiffness: 250 });
+          scale.set(withSpring(1, { damping: 15, stiffness: 250 }));
         } else {
-          scale.value = 1;
+          scale.set(1);
         }
       }}>
       <Animated.View
@@ -224,38 +224,51 @@ export function CategoryEditor({
   const stackCategoryStatus =
     themeFontScale >= 1.4 || systemFontScale >= 1.4 || width < 360;
   const [modalVisible, setModalVisible] = useState(visible);
+  const [prevVisible, setPrevVisible] = useState(visible);
   const [local, setLocal] = useState<Category[]>(categories);
   const [selectedId, setSelectedId] = useState(categories[0]?.id ?? "");
   const translateY = useSharedValue(visible ? 0 : 720);
   const selectedCategory =
     local.find((category) => category.id === selectedId) ?? local[0];
 
+  if (visible && !prevVisible) {
+    setPrevVisible(true);
+    setModalVisible(true);
+    setLocal(categories);
+    setSelectedId(categories[0]?.id ?? "");
+  } else if (!visible && prevVisible) {
+    setPrevVisible(false);
+  }
+
   useEffect(() => {
     if (visible) {
-      setModalVisible(true);
-      setLocal(categories);
-      setSelectedId(categories[0]?.id ?? "");
-      translateY.value = reduceMotion
-        ? 0
-        : withSpring(0, { damping: 24, stiffness: 220 });
+      translateY.set(
+        reduceMotion
+          ? 0
+          : withSpring(0, { damping: 24, stiffness: 220 }),
+      );
       return;
     }
 
     if (reduceMotion) {
-      translateY.value = 720;
-      setModalVisible(false);
-      return;
+      translateY.set(720);
+      const timer = setTimeout(() => {
+        setModalVisible(false);
+      }, 0);
+      return () => clearTimeout(timer);
     }
 
-    translateY.value = withTiming(720, {
-      duration: 240,
-      easing: Easing.in(Easing.cubic),
-    });
+    translateY.set(
+      withTiming(720, {
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+      }),
+    );
     const timer = setTimeout(() => {
       setModalVisible(false);
     }, 240);
     return () => clearTimeout(timer);
-  }, [categories, reduceMotion, translateY, visible]);
+  }, [reduceMotion, translateY, visible]);
 
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],

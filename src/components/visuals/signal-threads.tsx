@@ -70,11 +70,11 @@ export function SignalThreads({ intensity = "quiet" }: SignalThreadsProps) {
 const createStyles = ({ palette }: AppTheme) =>
   StyleSheet.create({
   clip: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     overflow: "hidden",
   },
   field: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   thread: {
     borderCurve: "continuous",

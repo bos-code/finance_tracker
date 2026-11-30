@@ -78,8 +78,8 @@ export function SaveFeedback({
     }
 
     if (reduceMotion) {
-      backdropOpacity.value = withTiming(0, { duration: 120 });
-      cardOpacity.value = withTiming(0, { duration: 120 });
+      backdropOpacity.set(withTiming(0, { duration: 120 }));
+      cardOpacity.set(withTiming(0, { duration: 120 }));
       dismissTimerRef.current = setTimeout(() => {
         dismissTimerRef.current = null;
         onDoneRef.current();
@@ -87,9 +87,9 @@ export function SaveFeedback({
       return;
     }
 
-    backdropOpacity.value = withTiming(0, { duration: 220 });
-    cardScale.value = withTiming(0.94, { duration: 220 });
-    cardOpacity.value = withTiming(0, { duration: 220 });
+    backdropOpacity.set(withTiming(0, { duration: 220 }));
+    cardScale.set(withTiming(0.94, { duration: 220 }));
+    cardOpacity.set(withTiming(0, { duration: 220 }));
     dismissTimerRef.current = setTimeout(() => {
       dismissTimerRef.current = null;
       onDoneRef.current();
@@ -130,63 +130,68 @@ export function SaveFeedback({
     }
 
     if (reduceMotion) {
-      backdropOpacity.value = 0;
-      cardOpacity.value = 0;
-      cardScale.value = 1;
-      iconScale.value = 1;
-      iconRotate.value = 0;
-      rippleScale.value = 1;
-      rippleOpacity.value = 0;
-      textOpacity.value = 0;
-      textTranslateY.value = 0;
+      backdropOpacity.set(0);
+      cardOpacity.set(0);
+      cardScale.set(1);
+      iconScale.set(1);
+      iconRotate.set(0);
+      rippleScale.set(1);
+      rippleOpacity.set(0);
+      textOpacity.set(0);
+      textTranslateY.set(0);
 
-      backdropOpacity.value = withTiming(1, { duration: 140 });
-      cardOpacity.value = withTiming(1, { duration: 160 });
-      textOpacity.value = withTiming(1, { duration: 160 });
+      backdropOpacity.set(withTiming(1, { duration: 140 }));
+      cardOpacity.set(withTiming(1, { duration: 160 }));
+      textOpacity.set(withTiming(1, { duration: 160 }));
     } else {
-      backdropOpacity.value = 0;
-      cardScale.value = 0.92;
-      cardOpacity.value = 0;
-      iconScale.value = 0;
-      iconRotate.value = 0;
-      rippleScale.value = 0.25;
-      rippleOpacity.value = 0.58;
-      textOpacity.value = 0;
-      textTranslateY.value = 8;
+      backdropOpacity.set(0);
+      cardScale.set(0.92);
+      cardOpacity.set(0);
+      iconScale.set(0);
+      iconRotate.set(0);
+      rippleScale.set(0.25);
+      rippleOpacity.set(0.58);
+      textOpacity.set(0);
+      textTranslateY.set(8);
 
-      backdropOpacity.value = withTiming(1, {
-        duration: 180,
-        easing: Easing.out(Easing.ease),
-      });
-      cardOpacity.value = withTiming(1, { duration: 220 });
-      cardScale.value = withSpring(1, { damping: 17, stiffness: 210 });
-      iconScale.value = withDelay(
-        90,
-        withSpring(1, { damping: 11, stiffness: 260 }),
-      );
-      rippleScale.value = withDelay(
-        100,
-        withTiming(2.25, {
-          duration: 760,
-          easing: Easing.out(Easing.cubic),
+      backdropOpacity.set(
+        withTiming(1, {
+          duration: 180,
+          easing: Easing.out(Easing.ease),
         }),
       );
-      rippleOpacity.value = withDelay(100, withTiming(0, { duration: 760 }));
+      cardOpacity.set(withTiming(1, { duration: 220 }));
+      cardScale.set(withSpring(1, { damping: 17, stiffness: 210 }));
+      iconScale.set(
+        withDelay(90, withSpring(1, { damping: 11, stiffness: 260 })),
+      );
+      rippleScale.set(
+        withDelay(
+          100,
+          withTiming(2.25, {
+            duration: 760,
+            easing: Easing.out(Easing.cubic),
+          }),
+        ),
+      );
+      rippleOpacity.set(withDelay(100, withTiming(0, { duration: 760 })));
 
       if (!isSuccess) {
-        iconRotate.value = withDelay(
-          170,
-          withSequence(
-            withTiming(-10, { duration: 65 }),
-            withTiming(10, { duration: 80 }),
-            withTiming(-6, { duration: 70 }),
-            withTiming(0, { duration: 70 }),
+        iconRotate.set(
+          withDelay(
+            170,
+            withSequence(
+              withTiming(-10, { duration: 65 }),
+              withTiming(10, { duration: 80 }),
+              withTiming(-6, { duration: 70 }),
+              withTiming(0, { duration: 70 }),
+            ),
           ),
         );
       }
 
-      textOpacity.value = withDelay(210, withTiming(1, { duration: 220 }));
-      textTranslateY.value = withDelay(210, withSpring(0, { damping: 18 }));
+      textOpacity.set(withDelay(210, withTiming(1, { duration: 220 })));
+      textTranslateY.set(withDelay(210, withSpring(0, { damping: 18 })));
     }
 
     const shouldAutoDismiss = isSuccess && !hasPrimaryAction;

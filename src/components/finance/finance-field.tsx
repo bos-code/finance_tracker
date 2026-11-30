@@ -1,6 +1,6 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 
-import { useState, type ReactNode, type Ref } from "react";
+import { useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import {
   StyleSheet,
   Text,
@@ -18,7 +18,7 @@ export function FinanceField({
   ...inputProps
 }: TextInputProps & {
   error?: string;
-  inputRef?: Ref<TextInput>;
+  inputRef?: Ref<ComponentRef<typeof TextInput>>;
   label: string;
   trailing?: ReactNode;
 }) {

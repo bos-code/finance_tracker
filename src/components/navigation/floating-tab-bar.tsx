@@ -1,8 +1,8 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import type { Tabs } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import { Keyboard, Platform, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
@@ -117,11 +117,17 @@ function TabBarItem({
   );
 }
 
+type FloatingTabBarProps = Parameters<
+  NonNullable<ComponentProps<typeof Tabs>["tabBar"]>
+>[0];
+
 export function FloatingTabBar({
   descriptors,
-  navigation,
+  emitter,
+  insets: propInsets,
+  navigateToTab,
   state,
-}: BottomTabBarProps) {
+}: FloatingTabBarProps) {
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
@@ -214,7 +220,7 @@ export function FloatingTabBar({
             );
 
             const onPress = () => {
-              const event = navigation.emit({
+              const event = emitter.emit({
                 canPreventDefault: true,
                 target: route.key,
                 type: "tabPress",
@@ -223,11 +229,11 @@ export function FloatingTabBar({
               if (focused || event.defaultPrevented) return;
 
               void Haptics.selectionAsync();
-              navigation.navigate(route.name);
+              navigateToTab(route.key);
             };
 
             const onLongPress = () => {
-              navigation.emit({
+              emitter.emit({
                 target: route.key,
                 type: "tabLongPress",
               });

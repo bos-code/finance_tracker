@@ -1,6 +1,6 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { radii, spacing, touchTarget } from "@/theme/tokens";
-import { forwardRef } from "react";
+import { forwardRef, type ComponentRef } from "react";
 import {
   StyleSheet,
   Text,
@@ -14,7 +14,7 @@ type AppInputProps = TextInputProps & {
   error?: string;
 };
 
-export const AppInput = forwardRef<TextInput, AppInputProps>(
+export const AppInput = forwardRef<ComponentRef<typeof TextInput>, AppInputProps>(
   ({ label, error, placeholderTextColor, style, ...props }, ref) => {
     const { palette } = useTheme();
     const styles = useStyles(createStyles);

@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -38,7 +38,7 @@ export function AppLockScreen() {
   const [error, setError] = useState<string | null>(null);
   const [biometricPending, setBiometricPending] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
-  const [autoPrompted, setAutoPrompted] = useState(false);
+  const autoPromptedRef = useRef(false);
 
   const canUseBiometrics = useBiometrics && isBiometricsSupported;
   const compact =
@@ -75,10 +75,10 @@ export function AppLockScreen() {
   ]);
 
   useEffect(() => {
-    if (!canUseBiometrics || autoPrompted) return;
-    setAutoPrompted(true);
+    if (!canUseBiometrics || autoPromptedRef.current) return;
+    autoPromptedRef.current = true;
     void triggerBiometricUnlock();
-  }, [autoPrompted, canUseBiometrics, triggerBiometricUnlock]);
+  }, [canUseBiometrics, triggerBiometricUnlock]);
 
   const handleChange = async (value: string) => {
     if (isUnlocking || biometricPending) return;
