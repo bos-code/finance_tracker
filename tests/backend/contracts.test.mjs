@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -10,6 +11,10 @@ import {
   apiFailure,
   apiSuccess,
   formatTransactionSourceLabel,
+  isTransactionLifecycle,
+  isTransactionSource,
+  normalizeTransactionLifecycle,
+  normalizeTransactionSource,
 } from "../../src/contracts/backend.ts";
 
 test("transaction lifecycle and source contracts stay explicit", () => {
@@ -87,4 +92,30 @@ test("transaction source labels map every source and safely fall back", () => {
   assert.equal(formatTransactionSourceLabel("system"), "System");
   assert.equal(formatTransactionSourceLabel(null), "Manual");
   assert.equal(formatTransactionSourceLabel("unknown_source"), "Manual");
+});
+
+test("source and lifecycle normalizers preserve canonical values and fall back safely", async () => {
+  for (const source of TRANSACTION_SOURCES) {
+    assert.equal(isTransactionSource(source), true);
+    assert.equal(normalizeTransactionSource(source), source);
+  }
+  assert.equal(isTransactionSource("sms_capture"), false);
+  assert.equal(isTransactionSource("notification_capture"), false);
+  assert.equal(normalizeTransactionSource("legacy_unknown"), "mobile_app");
+  assert.equal(normalizeTransactionSource(undefined), "mobile_app");
+
+  for (const lifecycle of TRANSACTION_LIFECYCLE_STATES) {
+    assert.equal(isTransactionLifecycle(lifecycle), true);
+    assert.equal(normalizeTransactionLifecycle(lifecycle), lifecycle);
+  }
+  assert.equal(normalizeTransactionLifecycle("unexpected"), "confirmed");
+
+  const offlineStoreUrl = new URL(
+    "../../src/services/offline/offline-store.ts",
+    import.meta.url,
+  );
+  const offlineStore = await readFile(offlineStoreUrl, "utf8");
+  assert.match(offlineStore, /normalizeTransactionSource\(/);
+  assert.match(offlineStore, /normalizeTransactionLifecycle\(/);
+  assert.doesNotMatch(offlineStore, /\["mobile_app",\s*"telegram"/);
 });

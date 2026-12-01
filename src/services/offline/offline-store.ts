@@ -1,9 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-import type {
-  BackendErrorCode,
-  TransactionRecord,
-  TransactionView,
+import {
+  type BackendErrorCode,
+  type TransactionRecord,
+  type TransactionView,
+  normalizeTransactionLifecycle,
+  normalizeTransactionSource,
 } from "@/contracts/backend";
 import {
   applyTransactionQueueScope,
@@ -130,26 +132,8 @@ function normalizeTransaction(value: unknown): TransactionView | null {
         : 1,
     idempotency_key:
       typeof row.idempotency_key === "string" ? row.idempotency_key : null,
-    lifecycle: [
-      "draft",
-      "pending_confirmation",
-      "confirmed",
-      "needs_review",
-      "reversed",
-      "deleted",
-    ].includes(row.lifecycle)
-      ? row.lifecycle
-      : "confirmed",
-    source: [
-      "mobile_app",
-      "telegram",
-      "whatsapp",
-      "web_dashboard",
-      "import",
-      "system",
-    ].includes(row.source)
-      ? row.source
-      : "mobile_app",
+    lifecycle: normalizeTransactionLifecycle(row.lifecycle),
+    source: normalizeTransactionSource(row.source),
     revision:
       typeof row.revision === "number" && row.revision > 0
         ? row.revision
