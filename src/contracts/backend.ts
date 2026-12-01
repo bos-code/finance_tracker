@@ -209,6 +209,21 @@ export type GoalUpdate = Partial<
   >
 >;
 
+export type GoalContributionRecord = {
+  id: EntityId;
+  goal_id: EntityId;
+  workspace_id: EntityId;
+  user_id: EntityId;
+  idempotency_key: string;
+  amount: number;
+  created_at: ISODateTimeString;
+};
+
+export type GoalContributionResult = {
+  goal: GoalRecord;
+  contribution: GoalContributionRecord;
+};
+
 export type ProfileContract = {
   id: EntityId;
   full_name: string | null;

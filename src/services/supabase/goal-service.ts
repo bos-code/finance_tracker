@@ -1,13 +1,19 @@
 import type {
+  GoalContributionResult,
   GoalInsert,
   GoalRecord,
   GoalUpdate,
 } from "@/contracts/backend";
-import { toBackendError } from "@/services/backend/errors";
+import {
+  contributeToGoalAtomically,
+  type ContributeToGoalInput,
+} from "@/features/goals/goal-contribution";
+import { BackendError, toBackendError } from "@/services/backend/errors";
 import { supabaseClient } from "./supabase-client";
 
 export type Goal = GoalRecord;
-export type { GoalInsert, GoalUpdate };
+export type { ContributeToGoalInput, GoalContributionResult, GoalInsert, GoalUpdate };
+export { generateGoalContributionIdempotencyKey } from "@/features/goals/goal-contribution";
 
 function goalsTable() {
   return supabaseClient.from("goals");
@@ -64,4 +70,27 @@ export async function deleteGoal(id: string): Promise<void> {
   const { error } = await goalsTable().delete().eq("id", id);
 
   if (error) throw toBackendError(error, "GOAL_WRITE_FAILED");
+}
+
+export async function contributeToGoal(
+  input: ContributeToGoalInput,
+): Promise<GoalContributionResult> {
+  const { data: userData, error: userError } = await supabaseClient.auth.getUser();
+  if (userError || !userData.user) {
+    throw new BackendError({
+      cause: userError,
+      code: "AUTHENTICATION_REQUIRED",
+    });
+  }
+
+  return contributeToGoalAtomically({
+    ...input,
+    invokeRpc: async (_fnName, params) => {
+      const { data, error } = await supabaseClient.rpc(
+        "contribute_to_goal",
+        params,
+      );
+      return { data, error };
+    },
+  });
 }

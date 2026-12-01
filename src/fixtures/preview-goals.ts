@@ -1,4 +1,10 @@
+import type { GoalContributionResult } from "@/contracts/backend";
+import {
+  contributeToGoalAtomically,
+  type ContributeToGoalInput,
+} from "@/features/goals/goal-contribution";
 import type { Goal, GoalInsert, GoalUpdate } from "@/types/domain/goal";
+import { MAX_MONETARY_AMOUNT } from "@/utils/validators";
 import {
   PREVIEW_USER,
   PREVIEW_WORKSPACE_ID,
@@ -106,4 +112,103 @@ export async function updatePreviewGoal(id: string, payload: GoalUpdate) {
 
 export async function deletePreviewGoal(id: string) {
   previewGoals = previewGoals.filter((goal) => goal.id !== id);
+}
+
+const previewGoalContributions = new Map<
+  string,
+  { goalId: string; amount: number; contribution: GoalContributionResult["contribution"] }
+>();
+
+export async function contributePreviewGoal(
+  input: ContributeToGoalInput,
+): Promise<GoalContributionResult> {
+  return contributeToGoalAtomically({
+    ...input,
+    invokeRpc: async (_fnName, params) => {
+      const current = previewGoals.find((goal) => goal.id === params.p_goal_id);
+      if (!current) {
+        return {
+          data: null,
+          error: { code: "P0002", message: "Goal not found." },
+        };
+      }
+      if (
+        params.p_workspace_id != null &&
+        current.workspace_id !== params.p_workspace_id
+      ) {
+        return {
+          data: null,
+          error: {
+            code: "42501",
+            message: "Not allowed to contribute to this goal.",
+          },
+        };
+      }
+
+      const existing = previewGoalContributions.get(params.p_idempotency_key);
+      if (existing) {
+        if (
+          existing.goalId !== params.p_goal_id ||
+          existing.amount !== params.p_amount
+        ) {
+          return {
+            data: null,
+            error: {
+              code: "23505",
+              message:
+                "Contribution idempotency key reused with different payload.",
+            },
+          };
+        }
+        return {
+          data: {
+            goal: current,
+            contribution: existing.contribution,
+          },
+          error: null,
+        };
+      }
+
+      const timestamp = new Date().toISOString();
+      const nextSaved = Math.min(
+        MAX_MONETARY_AMOUNT,
+        Math.round((current.saved_amount + params.p_amount) * 100) / 100,
+      );
+      const nextStatus =
+        nextSaved >= current.target_amount ? "completed" : current.status;
+      const updated: Goal = {
+        ...current,
+        saved_amount: nextSaved,
+        status: nextStatus,
+        completed_at:
+          nextStatus === "completed"
+            ? current.completed_at ?? timestamp
+            : current.completed_at,
+        updated_at: timestamp,
+      };
+      previewGoals = previewGoals.map((goal) =>
+        goal.id === updated.id ? updated : goal,
+      );
+
+      const contribution: GoalContributionResult["contribution"] = {
+        id: `preview-contrib-${Date.now()}-${previewGoalContributions.size + 1}`,
+        goal_id: updated.id,
+        workspace_id: updated.workspace_id,
+        user_id: updated.user_id,
+        idempotency_key: params.p_idempotency_key,
+        amount: params.p_amount,
+        created_at: timestamp,
+      };
+      previewGoalContributions.set(params.p_idempotency_key, {
+        goalId: updated.id,
+        amount: params.p_amount,
+        contribution,
+      });
+
+      return {
+        data: { goal: updated, contribution },
+        error: null,
+      };
+    },
+  });
 }
