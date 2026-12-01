@@ -9,6 +9,7 @@ import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { resolveCategory } from "@/constants/categories";
 import { useOffline } from "@/context/offline-context";
+import { buildSmartDashboardMetrics } from "@/features/transactions/smart-dashboard";
 import { useTransactions } from "@/hooks/use-transactions";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
@@ -24,6 +25,7 @@ import {
   formatCompactMoney,
   formatMoney,
   fromMinorUnits,
+  sumAmountsExact,
   toMinorUnits,
   type DisplayCurrency,
 } from "@/utils/money";
@@ -232,7 +234,7 @@ export function StatsScreen() {
   const { fontScale: systemFontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isOnline } = useOffline();
-  const { categoriesById } = useWorkspace();
+  const { accounts, categoriesById } = useWorkspace();
   const styles = useStyles(createStyles);
   const currency = useAppStore((state) => state.currency);
   const [periodMode, setPeriodMode] = useState<PeriodMode>("month");
@@ -304,6 +306,52 @@ export function StatsScreen() {
     () =>
       buildTrend(transactions, flowType, periodMode, year, calendarMonth),
     [calendarMonth, flowType, periodMode, transactions, year],
+  );
+  const categoryLabels = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(categoriesById).map(([id, category]) => [
+          id,
+          category.label,
+        ]),
+      ),
+    [categoriesById],
+  );
+  const usableOpeningBalance = useMemo(() => {
+    const matchingAccounts = accounts.filter(
+      (account) =>
+        !account.is_archived && account.currency_code === currency.code,
+    );
+    if (matchingAccounts.length === 0) return null;
+    const totalOpening = sumAmountsExact(
+      matchingAccounts.map((account) => account.opening_balance),
+    );
+    return totalOpening > 0 ? totalOpening : null;
+  }, [accounts, currency.code]);
+  const smartMetrics = useMemo(
+    () =>
+      buildSmartDashboardMetrics({
+        baseCurrencyCode: currency.code,
+        categoryLabels,
+        openingBalance: usableOpeningBalance,
+        periodMode,
+        periodMonth: calendarMonth,
+        periodYear: year,
+        previousTransactions: allPreviousTransactions,
+        reconciledIds: null,
+        statementCoverageCount: 0,
+        transactions: allTransactions,
+      }),
+    [
+      allPreviousTransactions,
+      allTransactions,
+      calendarMonth,
+      categoryLabels,
+      currency.code,
+      periodMode,
+      usableOpeningBalance,
+      year,
+    ],
   );
 
   const isOutflow = flowType === "Expenditure";
@@ -681,6 +729,300 @@ export function StatsScreen() {
                   : `Net movement is ${summary.remaining > 0 ? "positive" : "negative"} by ${formatMoney(Math.abs(summary.remaining), currency)} for ${periodLabel}.`}
               </Text>
             </View>
+
+            <SectionHeading index="04" label="SMART ANALYTICS" />
+            <View style={styles.smartStack}>
+              {smartMetrics.scope.excludedCurrencyCount > 0 ||
+              smartMetrics.scope.unconfirmedExcludedCount > 0 ||
+              smartMetrics.scope.unsyncedLocalCount > 0 ? (
+                <View style={styles.smartNoticeCard}>
+                  <MaterialCommunityIcons
+                    color={palette.warning}
+                    name="shield-check-outline"
+                    size={16}
+                  />
+                  <Text style={styles.smartNoticeText}>
+                    {[
+                      `Confirmed-only ${currency.code} analytics.`,
+                      smartMetrics.scope.excludedCurrencyCount > 0
+                        ? `${smartMetrics.scope.excludedCurrencyCount} entry/entries in ${smartMetrics.scope.excludedCurrencies.join(", ")} excluded.`
+                        : null,
+                      smartMetrics.scope.unconfirmedExcludedCount > 0
+                        ? `${smartMetrics.scope.unconfirmedExcludedCount} unconfirmed entry/entries excluded.`
+                        : null,
+                      smartMetrics.scope.unsyncedLocalCount > 0
+                        ? `${smartMetrics.scope.unsyncedLocalCount} unsynced local entry/entries excluded.`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.smartCard}>
+                <Text style={styles.smartCardEyebrow}>PACE & RUNWAY</Text>
+                <View style={styles.smartMetricGrid}>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>Daily avg spend</Text>
+                    <Text style={styles.smartMetricValue}>
+                      {formatMoney(
+                        smartMetrics.dailySpendAndRunway.dailyAverageSpend,
+                        currency,
+                      )}
+                    </Text>
+                  </View>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>
+                      {smartMetrics.dailySpendAndRunway.isProjected
+                        ? `Projected ${periodMode}-end`
+                        : `${periodMode === "month" ? "Month" : "Year"} spend`}
+                    </Text>
+                    <Text style={styles.smartMetricValue}>
+                      {smartMetrics.dailySpendAndRunway
+                        .projectedMonthEndSpend !== null
+                        ? formatMoney(
+                            smartMetrics.dailySpendAndRunway
+                              .projectedMonthEndSpend,
+                            currency,
+                          )
+                        : "—"}
+                    </Text>
+                  </View>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>Savings rate</Text>
+                    <Text style={styles.smartMetricValue}>
+                      {smartMetrics.incomeVsSpendTrend.current.savingsRate !==
+                      null
+                        ? `${smartMetrics.incomeVsSpendTrend.current.savingsRate.toFixed(1)}%`
+                        : "Unavailable"}
+                    </Text>
+                  </View>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>Cash runway</Text>
+                    <Text style={styles.smartMetricValue}>
+                      {smartMetrics.dailySpendAndRunway.cashRunway.status ===
+                      "available"
+                        ? `~${smartMetrics.dailySpendAndRunway.cashRunway.days}d`
+                        : "Unavailable"}
+                    </Text>
+                  </View>
+                </View>
+                {smartMetrics.dailySpendAndRunway.cashRunway.status ===
+                "unavailable" ? (
+                  <Text style={styles.smartSubtleNote}>
+                    {smartMetrics.dailySpendAndRunway.cashRunway.reason}
+                  </Text>
+                ) : (
+                  <Text style={styles.smartSubtleNote}>
+                    Estimated from{" "}
+                    {formatMoney(
+                      smartMetrics.dailySpendAndRunway.cashRunway.usableBalance,
+                      currency,
+                    )}{" "}
+                    usable balance.
+                  </Text>
+                )}
+                {smartMetrics.incomeVsSpendTrend.current.savingsRateReason ? (
+                  <Text style={styles.smartSubtleNote}>
+                    {smartMetrics.incomeVsSpendTrend.current.savingsRateReason}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.smartCard}>
+                <View style={styles.smartCardHeader}>
+                  <Text style={styles.smartCardEyebrow}>
+                    INCOME VS SPENDING TREND
+                  </Text>
+                  <Text style={styles.smartCardMeta}>
+                    {smartMetrics.categoryMoM.currentPeriodLabel} vs{" "}
+                    {smartMetrics.categoryMoM.previousPeriodLabel}
+                  </Text>
+                </View>
+                <View style={styles.smartMetricGrid}>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>Income change</Text>
+                    <Text style={styles.smartMetricValue}>
+                      {smartMetrics.incomeVsSpendTrend.incomeDeltaPercent !==
+                      null
+                        ? `${smartMetrics.incomeVsSpendTrend.incomeDeltaPercent > 0 ? "+" : smartMetrics.incomeVsSpendTrend.incomeDeltaPercent < 0 ? "−" : ""}${Math.abs(smartMetrics.incomeVsSpendTrend.incomeDeltaPercent).toFixed(1)}%`
+                        : "No baseline"}
+                    </Text>
+                  </View>
+                  <View style={styles.smartMetricCell}>
+                    <Text style={styles.smartMetricLabel}>Spend change</Text>
+                    <Text style={styles.smartMetricValue}>
+                      {smartMetrics.incomeVsSpendTrend.spendDeltaPercent !==
+                      null
+                        ? `${smartMetrics.incomeVsSpendTrend.spendDeltaPercent > 0 ? "+" : smartMetrics.incomeVsSpendTrend.spendDeltaPercent < 0 ? "−" : ""}${Math.abs(smartMetrics.incomeVsSpendTrend.spendDeltaPercent).toFixed(1)}%`
+                        : "No baseline"}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.smartCard}>
+                <View style={styles.smartCardHeader}>
+                  <Text style={styles.smartCardEyebrow}>
+                    CATEGORY {periodMode === "month" ? "MOM" : "YOY"} CHANGE
+                  </Text>
+                  <Text style={styles.smartCardMeta}>
+                    {smartMetrics.categoryMoM.isPartialMonth &&
+                    smartMetrics.categoryMoM.comparableEndDay !== null
+                      ? `Days 1–${smartMetrics.categoryMoM.comparableEndDay} vs prior`
+                      : `${smartMetrics.categoryMoM.currentPeriodLabel} vs ${smartMetrics.categoryMoM.previousPeriodLabel}`}
+                  </Text>
+                </View>
+                {smartMetrics.categoryMoM.items.length === 0 ? (
+                  <Text style={styles.smartEmptyText}>
+                    No confirmed outflow categories to compare yet.
+                  </Text>
+                ) : (
+                  smartMetrics.categoryMoM.items.slice(0, 5).map((item) => {
+                    const categoryLabel = resolveCategory(
+                      item.categoryId,
+                      categoriesById,
+                    ).label;
+                    const deltaText =
+                      item.deltaPercent !== null
+                        ? `${item.deltaPercent > 0 ? "+" : item.deltaPercent < 0 ? "−" : ""}${Math.abs(item.deltaPercent).toFixed(1)}%`
+                        : item.direction === "new"
+                          ? "New"
+                          : "No baseline";
+                    return (
+                      <View key={item.categoryId} style={styles.smartListRow}>
+                        <View style={styles.smartListMain}>
+                          <Text style={styles.smartListTitle}>
+                            {categoryLabel}
+                          </Text>
+                          <Text style={styles.smartListSub}>
+                            {formatMoney(item.current, currency)} vs{" "}
+                            {formatMoney(item.previous, currency)}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.smartDeltaBadge,
+                            {
+                              color:
+                                item.direction === "up" ||
+                                item.direction === "new"
+                                  ? palette.expense
+                                  : item.direction === "down"
+                                    ? palette.income
+                                    : palette.textMuted,
+                            },
+                          ]}>
+                          {deltaText}
+                        </Text>
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+
+              <View style={styles.smartCard}>
+                <Text style={styles.smartCardEyebrow}>
+                  TOP MERCHANTS & NOTES
+                </Text>
+                {smartMetrics.topMerchants.length === 0 ? (
+                  <Text style={styles.smartEmptyText}>
+                    No confirmed outflow entries in {periodLabel}.
+                  </Text>
+                ) : (
+                  smartMetrics.topMerchants.slice(0, 5).map((merchant) => (
+                    <View
+                      key={merchant.normalizedKey}
+                      style={styles.smartListRow}>
+                      <View style={styles.smartListMain}>
+                        <Text style={styles.smartListTitle}>
+                          {merchant.label}
+                          {merchant.isAmbiguous ? " · Ambiguous" : ""}
+                        </Text>
+                        <Text style={styles.smartListSub}>
+                          {merchant.count}{" "}
+                          {merchant.count === 1 ? "entry" : "entries"}
+                          {merchant.rawVariants.length > 1
+                            ? ` · ${merchant.rawVariants.length} grouped descriptions`
+                            : ""}
+                        </Text>
+                      </View>
+                      <Text style={styles.smartListAmount}>
+                        {formatMoney(merchant.totalAmount, currency)}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              <View style={styles.smartCard}>
+                <View style={styles.smartCardHeader}>
+                  <Text style={styles.smartCardEyebrow}>
+                    RECURRING CANDIDATES
+                  </Text>
+                  <Text style={styles.smartCardMeta}>Review only</Text>
+                </View>
+                {smartMetrics.recurringBills.length === 0 ? (
+                  <Text style={styles.smartEmptyText}>
+                    No regular weekly, biweekly, or monthly cadence detected yet.
+                  </Text>
+                ) : (
+                  smartMetrics.recurringBills.slice(0, 5).map((bill) => (
+                    <View key={bill.normalizedKey} style={styles.smartListRow}>
+                      <View style={styles.smartListMain}>
+                        <Text style={styles.smartListTitle}>{bill.label}</Text>
+                        <Text style={styles.smartListSub}>
+                          {bill.cadence} · next expected {bill.nextExpectedDate}{" "}
+                          · {bill.confidence} confidence
+                        </Text>
+                      </View>
+                      <Text style={styles.smartListAmount}>
+                        {formatMoney(bill.expectedAmount, currency)}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              <View style={styles.smartCard}>
+                <Text style={styles.smartCardEyebrow}>UNUSUAL ENTRIES</Text>
+                {smartMetrics.unusualTransactions.length === 0 ? (
+                  <Text style={styles.smartEmptyText}>
+                    No entries stand significantly above category baselines.
+                  </Text>
+                ) : (
+                  smartMetrics.unusualTransactions.slice(0, 5).map((item) => (
+                    <View key={item.transactionId} style={styles.smartListRow}>
+                      <View style={styles.smartListMain}>
+                        <Text style={styles.smartListTitle}>{item.note}</Text>
+                        <Text style={styles.smartListSub}>{item.reason}</Text>
+                      </View>
+                      <Text style={styles.smartListAmount}>
+                        {formatMoney(item.amount, currency)}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              <View style={styles.smartCard}>
+                <View style={styles.smartCardHeader}>
+                  <Text style={styles.smartCardEyebrow}>
+                    RECONCILIATION HEALTH
+                  </Text>
+                  <Text style={styles.smartCardMeta}>
+                    {smartMetrics.reconciliationHealth.coverageKnown &&
+                    smartMetrics.reconciliationHealth.reconciledRate !== null
+                      ? `${smartMetrics.reconciliationHealth.reconciledRate.toFixed(1)}% matched`
+                      : "Missing coverage"}
+                  </Text>
+                </View>
+                <Text style={styles.smartEmptyText}>
+                  {smartMetrics.reconciliationHealth.notice}
+                </Text>
+              </View>
+            </View>
           </>
         )}
       </ScrollView>
@@ -954,5 +1296,126 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     backgroundColor: palette.line,
     height: 1,
     marginVertical: 14,
+  },
+  smartStack: {
+    gap: 12,
+  },
+  smartNoticeCard: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  smartNoticeText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
+  },
+  smartCard: {
+    backgroundColor: palette.surface,
+    borderColor: palette.line,
+    borderCurve: "continuous",
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+  },
+  smartCardHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  smartCardEyebrow: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+    letterSpacing: 0.75,
+  },
+  smartCardMeta: {
+    color: palette.textMuted,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+  },
+  smartMetricGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    marginTop: 12,
+  },
+  smartMetricCell: {
+    minWidth: 132,
+    flex: 1,
+    gap: 3,
+  },
+  smartMetricLabel: {
+    color: palette.textQuiet,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+  },
+  smartMetricValue: {
+    color: palette.text,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(14),
+    fontVariant: ["tabular-nums"],
+  },
+  smartSubtleNote: {
+    color: palette.textMuted,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
+    marginTop: 10,
+  },
+  smartEmptyText: {
+    color: palette.textMuted,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    lineHeight: lh(11, 17),
+    marginTop: 10,
+  },
+  smartListRow: {
+    alignItems: "center",
+    borderTopColor: palette.line,
+    borderTopWidth: 1,
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between",
+    marginTop: 10,
+    paddingTop: 10,
+  },
+  smartListMain: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  smartListTitle: {
+    color: palette.text,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
+  },
+  smartListSub: {
+    color: palette.textMuted,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 14),
+  },
+  smartListAmount: {
+    color: palette.text,
+    fontFamily: fonts.ledger,
+    fontSize: fs(11),
+    fontVariant: ["tabular-nums"],
+    textAlign: "right",
+  },
+  smartDeltaBadge: {
+    fontFamily: fonts.ledger,
+    fontSize: fs(10),
+    fontVariant: ["tabular-nums"],
+    textAlign: "right",
   },
 });
