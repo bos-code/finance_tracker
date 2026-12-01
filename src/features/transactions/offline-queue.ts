@@ -119,6 +119,7 @@ const VALID_TRANSACTION_SOURCES = new Set<string>([
   "whatsapp",
   "web_dashboard",
   "import",
+  "statement_import",
   "system",
 ]);
 

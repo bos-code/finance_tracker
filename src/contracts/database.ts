@@ -1,12 +1,17 @@
 import type {
+  BankStatementTemplateContract,
   BotConnectionContract,
   BotProvider,
+  CategoryRuleContract,
   CurrencyContract,
   FinancialAccountContract,
   GoalContributionRecord,
   GoalContributionResult,
   GoalRecord,
   ProfileContract,
+  ReconciliationLinkContract,
+  StatementImportContract,
+  StatementImportRowContract,
   TransactionAttachmentContract,
   TransactionDraftContract,
   TransactionDraftInsert,
@@ -210,6 +215,138 @@ export type Database = {
         Update: never;
         Relationships: [];
       };
+      bank_statement_templates: {
+        Row: BankStatementTemplateContract;
+        Insert: Omit<
+          BankStatementTemplateContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            BankStatementTemplateContract,
+            "id" | "user_id" | "workspace_id" | "created_at" | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      statement_imports: {
+        Row: StatementImportContract;
+        Insert: Omit<
+          StatementImportContract,
+          "id" | "created_at" | "updated_at" | "committed_at" | "undone_at"
+        > & {
+          id?: string;
+          committed_at?: string | null;
+          undone_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            StatementImportContract,
+            | "id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "file_hash"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      statement_import_rows: {
+        Row: StatementImportRowContract;
+        Insert: Omit<
+          StatementImportRowContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            StatementImportRowContract,
+            | "id"
+            | "import_id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "fingerprint"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      category_rules: {
+        Row: CategoryRuleContract;
+        Insert: Omit<
+          CategoryRuleContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            CategoryRuleContract,
+            "id" | "user_id" | "workspace_id" | "created_at" | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      reconciliation_links: {
+        Row: ReconciliationLinkContract;
+        Insert: Omit<
+          ReconciliationLinkContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            ReconciliationLinkContract,
+            | "id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "import_id"
+            | "import_row_id"
+            | "transaction_id"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      // Read-only for clients: written exclusively by commit_statement_import RPC.
+      statement_import_commits: {
+        Row: {
+          id: string;
+          import_id: string;
+          workspace_id: string;
+          user_id: string;
+          idempotency_key: string;
+          payload_digest: string;
+          created_count: number;
+          linked_count: number;
+          skipped_count: number;
+          result_snapshot: Json;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -337,6 +474,22 @@ export type Database = {
       revoke_channel_connection: {
         Args: { p_connection_id: string };
         Returns: BotConnectionContract[];
+      };
+      commit_statement_import: {
+        Args: {
+          p_import_id: string;
+          p_workspace_id: string;
+          p_idempotency_key: string;
+          p_exchange_rate?: number;
+        };
+        Returns: Json;
+      };
+      undo_statement_import: {
+        Args: {
+          p_import_id: string;
+          p_workspace_id?: string | null;
+        };
+        Returns: Json;
       };
     };
     Enums: Record<string, never>;
