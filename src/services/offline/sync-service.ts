@@ -6,7 +6,12 @@ import {
   nextRetryTime,
   summarizePendingOpLocalChange,
 } from "@/features/transactions/offline-queue";
+import {
+  cleanupStagedReceipt,
+  readStagedReceiptFile,
+} from "@/services/attachments/receipt-file-service";
 import { toBackendError } from "@/services/backend/errors";
+import { uploadTransactionAttachment } from "@/services/supabase/attachment-service";
 import {
   createTransaction,
   deleteTransaction,
@@ -27,6 +32,7 @@ import type { ConflictDetail, PendingOp } from "./pending-op";
 export type SyncResult = {
   conflicts: number;
   failed: number;
+  receiptFailed: number;
   remaining: number;
   synced: number;
 };
@@ -61,7 +67,9 @@ async function markCacheState(
   );
 }
 
-async function executeFrozenOperation(frozen: PendingOp) {
+async function executeFrozenOperation(
+  frozen: PendingOp,
+): Promise<{ receiptFailed: boolean }> {
   assertFrozenPayloadUnchanged(frozen, frozen);
 
   if (frozen.opType === "create") {
@@ -82,7 +90,30 @@ async function executeFrozenOperation(frozen: PendingOp) {
     if (saved.workspace_id) {
       await setLastSyncedAt(frozen.userId, saved.workspace_id, Date.now());
     }
-    return;
+
+    let receiptFailed = false;
+    if (frozen.payload.pendingAttachment && saved.workspace_id) {
+      try {
+        const preparedFile = await readStagedReceiptFile(
+          frozen.payload.pendingAttachment,
+        );
+        await uploadTransactionAttachment({
+          file: preparedFile,
+          ownerUserId: frozen.userId,
+          transaction: saved,
+          workspaceId: saved.workspace_id,
+        });
+        cleanupStagedReceipt(frozen.payload.pendingAttachment.localUri);
+      } catch (receiptError) {
+        receiptFailed = true;
+        console.warn(
+          "[offline] Transaction synced, but staged receipt upload failed:",
+          receiptError,
+        );
+      }
+    }
+
+    return { receiptFailed };
   }
 
   if (frozen.opType === "delete") {
@@ -110,7 +141,7 @@ async function executeFrozenOperation(frozen: PendingOp) {
         Date.now(),
       );
     }
-    return;
+    return { receiptFailed: false };
   }
 
   const saved = await updateTransaction(
@@ -139,6 +170,7 @@ async function executeFrozenOperation(frozen: PendingOp) {
   if (workspaceId) {
     await setLastSyncedAt(frozen.userId, workspaceId, Date.now());
   }
+  return { receiptFailed: false };
 }
 
 async function fetchServerRowForConflict(
@@ -165,6 +197,7 @@ async function runSync(
     .map((operation) => operation.id);
   let conflicts = 0;
   let failed = 0;
+  let receiptFailed = 0;
   let synced = 0;
 
   for (const operationId of candidateIds) {
@@ -181,8 +214,11 @@ async function runSync(
     await markCacheState(frozen, "syncing");
 
     try {
-      await executeFrozenOperation(frozen);
+      const outcome = await executeFrozenOperation(frozen);
       synced += 1;
+      if (outcome.receiptFailed) {
+        receiptFailed += 1;
+      }
     } catch (error) {
       const backendError = toBackendError(error, "TRANSACTION_WRITE_FAILED");
       const retryCount = frozen.retryCount + 1;
@@ -231,6 +267,7 @@ async function runSync(
   return {
     conflicts,
     failed,
+    receiptFailed,
     remaining,
     synced,
   };

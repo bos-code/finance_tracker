@@ -1,11 +1,17 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { ActionButton } from "@/components/finance/action-button";
-import type { Category } from "@/constants/categories";
+import { FinanceField } from "@/components/finance/finance-field";
+import {
+  createCustomCategoryId,
+  UNCATEGORIZED_CATEGORY_ID,
+  type Category,
+} from "@/constants/categories";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import {
+  Alert,
   Modal,
   Platform,
   ScrollView,
@@ -61,6 +67,7 @@ const ICON_OPTIONS = [
   "bank-outline",
   "safe-square-outline",
   "bitcoin",
+  "tag-outline",
   "dots-horizontal-circle-outline",
 ];
 
@@ -88,7 +95,7 @@ const COLOR_OPTIONS = [
 interface CategoryEditorProps {
   visible: boolean;
   categories: Category[];
-  onSave: (updated: Category[]) => void;
+  onSave: (updated: Category[]) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -227,6 +234,8 @@ export function CategoryEditor({
   const [prevVisible, setPrevVisible] = useState(visible);
   const [local, setLocal] = useState<Category[]>(categories);
   const [selectedId, setSelectedId] = useState(categories[0]?.id ?? "");
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const translateY = useSharedValue(visible ? 0 : 720);
   const selectedCategory =
     local.find((category) => category.id === selectedId) ?? local[0];
@@ -236,6 +245,7 @@ export function CategoryEditor({
     setModalVisible(true);
     setLocal(categories);
     setSelectedId(categories[0]?.id ?? "");
+    setNewCategoryName("");
   } else if (!visible && prevVisible) {
     setPrevVisible(false);
   }
@@ -282,12 +292,48 @@ export function CategoryEditor({
     );
   };
 
-  const handleSave = () => {
+  const handleAddCategory = () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) return;
+    const id = createCustomCategoryId(trimmed);
+    const created: Category = {
+      color: COLOR_OPTIONS[local.length % COLOR_OPTIONS.length],
+      icon: "tag-outline",
+      id,
+      isCustom: true,
+      label: trimmed.slice(0, 64),
+    };
+    setLocal((current) => [...current, created]);
+    setSelectedId(id);
+    setNewCategoryName("");
+  };
+
+  const handleSave = async () => {
+    const invalid = local.find((category) => !category.label.trim());
+    if (invalid) {
+      Alert.alert("Check category names", "Every category needs a label.");
+      return;
+    }
     if (Platform.OS === "ios") {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
-    onSave(local);
-    onClose();
+    setIsSaving(true);
+    try {
+      await onSave(
+        local.map((cat) => ({
+          ...cat,
+          label: cat.label.trim(),
+        })),
+      );
+      onClose();
+    } catch (error) {
+      Alert.alert(
+        "Categories not saved",
+        error instanceof Error ? error.message : "Could not save categories.",
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -314,7 +360,7 @@ export function CategoryEditor({
               <Text style={styles.eyebrow}>CATEGORY SIGNALS</Text>
               <Text style={styles.title}>Edit the ledger key.</Text>
               <Text style={styles.description}>
-                Colour stays confined to the icon and hairline signal.
+                Add custom categories or tune labels, icons, and hairline signals across your workspace.
               </Text>
             </View>
             <Pressable
@@ -335,8 +381,33 @@ export function CategoryEditor({
 
           <ScrollView
             contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             style={styles.scroll}>
+            <View style={styles.section}>
+              <Text style={[styles.sectionLabel, styles.sectionStandaloneLabel]}>
+                ADD CUSTOM CATEGORY
+              </Text>
+              <View style={styles.addRow}>
+                <View style={styles.addFieldWrap}>
+                  <FinanceField
+                    label="New category label"
+                    maxLength={64}
+                    onChangeText={setNewCategoryName}
+                    placeholder="e.g. Subscriptions, Childcare"
+                    value={newCategoryName}
+                  />
+                </View>
+                <ActionButton
+                  disabled={!newCategoryName.trim()}
+                  icon="plus"
+                  label="Add"
+                  onPress={handleAddCategory}
+                  tone="quiet"
+                />
+              </View>
+            </View>
+
             <View style={styles.section}>
               <Text style={[styles.sectionLabel, styles.sectionStandaloneLabel]}>
                 SELECT CATEGORY
@@ -358,6 +429,7 @@ export function CategoryEditor({
                       style={({ pressed }) => [
                         styles.categoryRow,
                         selected ? styles.categoryRowSelected : null,
+                        category.isArchived ? styles.categoryRowArchived : null,
                         { opacity: pressed ? 0.58 : 1 },
                       ]}>
                       <View
@@ -389,7 +461,11 @@ export function CategoryEditor({
                           {category.label}
                         </Text>
                         <Text style={styles.categoryStatus}>
-                          {selected ? "EDITING" : "SELECT"}
+                          {category.isArchived
+                            ? "ARCHIVED"
+                            : selected
+                              ? "EDITING"
+                              : "SELECT"}
                         </Text>
                       </View>
                     </Pressable>
@@ -400,6 +476,38 @@ export function CategoryEditor({
 
             {selectedCategory ? (
               <>
+                <View style={styles.section}>
+                  <FinanceField
+                    label="Category label"
+                    maxLength={64}
+                    onChangeText={(label) => patchSelected({ label })}
+                    placeholder="Category name"
+                    value={selectedCategory.label}
+                  />
+                  {selectedCategory.id !== UNCATEGORIZED_CATEGORY_ID ? (
+                    <View style={styles.archiveActionWrap}>
+                      <ActionButton
+                        icon={
+                          selectedCategory.isArchived
+                            ? "restore"
+                            : "archive-outline"
+                        }
+                        label={
+                          selectedCategory.isArchived
+                            ? "Restore category"
+                            : "Archive category"
+                        }
+                        onPress={() =>
+                          patchSelected({
+                            isArchived: !selectedCategory.isArchived,
+                          })
+                        }
+                        tone={selectedCategory.isArchived ? "quiet" : "danger"}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+
                 <View style={styles.section}>
                   <View style={styles.sectionTopline}>
                     <Text style={styles.sectionLabel}>ICON</Text>
@@ -447,7 +555,11 @@ export function CategoryEditor({
               styles.footer,
               { paddingBottom: Math.max(insets.bottom, 18) },
             ]}>
-            <ActionButton label="Save category system" onPress={handleSave} />
+            <ActionButton
+              label="Save category system"
+              loading={isSaving}
+              onPress={() => void handleSave()}
+            />
           </View>
         </Animated.View>
       </View>
@@ -532,6 +644,9 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   sectionLast: {
     paddingBottom: 4,
   },
+  addRow: { gap: 12 },
+  addFieldWrap: { flex: 1 },
+  archiveActionWrap: { marginTop: 12 },
   sectionTopline: {
     alignItems: "center",
     flexDirection: "row",
@@ -570,6 +685,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingVertical: 10,
   },
   categoryRowSelected: { backgroundColor: withAlpha(palette.tint, 0.025) },
+  categoryRowArchived: { opacity: 0.55 },
   categoryThread: {
     alignSelf: "stretch",
     marginLeft: -12,

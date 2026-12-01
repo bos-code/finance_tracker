@@ -297,6 +297,19 @@ export type CategoryContract = {
   updated_at: ISODateTimeString;
 };
 
+export type WorkspaceCategoryContract = {
+  id: EntityId;
+  workspace_id: EntityId;
+  category_id: string;
+  type: TransactionType;
+  label: string;
+  icon_name: string;
+  signal_color: string;
+  is_archived: boolean;
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};
+
 export type CurrencyContract = {
   code: CurrencyCode;
   numeric_code: string;

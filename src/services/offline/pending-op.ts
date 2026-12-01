@@ -6,4 +6,5 @@ export type {
   PendingOperationError,
   PendingOperationStatus,
   PendingUpdate,
+  StagedReceiptAttachment,
 } from "@/features/transactions/offline-queue";

@@ -1,20 +1,33 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
-import { ReceiptSheet } from "@/components/attachments/receipt-sheet";
+import { AccountManagerSheet } from "@/components/finance/account-manager-sheet";
 import { LedgerEntryRow } from "@/components/finance/ledger-entry-row";
 import { PageHeading } from "@/components/finance/page-heading";
 import { PeriodNavigator } from "@/components/finance/period-navigator";
 import { SegmentedControl } from "@/components/finance/segmented-control";
 import { StatePanel } from "@/components/finance/state-panel";
 import { SummaryRail } from "@/components/finance/summary-rail";
+import { TransactionDetailSheet } from "@/components/finance/transaction-detail-sheet";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import { ALL_CATEGORIES } from "@/constants/categories";
 import { useOffline } from "@/context/offline-context";
+import {
+  filterLedgerTransactions,
+  resolveLedgerSearchRange,
+  type LedgerFilter,
+  type LedgerSearchRangePreset,
+} from "@/features/transactions/ledger-search";
 import { formatLastSyncedAt } from "@/features/transactions/offline-queue";
-import { useTransactions } from "@/hooks/use-transactions";
+import {
+  useRestoreTransaction,
+  useTransactionRangeSearch,
+  useTransactions,
+} from "@/hooks/use-transactions";
+import { useWorkspace } from "@/hooks/use-workspace";
+import { backendErrorMessage } from "@/services/backend/errors";
 import {
   calcDailyTotals,
   calcMonthSummary,
+  generateTransactionIdempotencyKey,
   partitionTransactionsForReporting,
   type Transaction,
 } from "@/services/supabase/transaction-service";
@@ -29,6 +42,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useMemo, useState } from "react";
 import {
+  Alert,
   RefreshControl,
   ScrollView,
   SectionList,
@@ -43,7 +57,13 @@ import { Pressable } from "@/components/ui/pressable";
 const DAYS_OF_WEEK = ["M", "T", "W", "T", "F", "S", "S"];
 
 type LedgerMode = "list" | "calendar";
-type LedgerFilter = "all" | "income" | "outflow" | "pending";
+
+const RANGE_OPTIONS: { label: string; value: LedgerSearchRangePreset }[] = [
+  { label: "This month", value: "month" },
+  { label: "3 months", value: "last_3_months" },
+  { label: "12 months", value: "last_12_months" },
+  { label: "Custom", value: "custom" },
+];
 
 type CalendarDay = {
   dateKey: string;
@@ -108,10 +128,6 @@ function buildCalendarDays(year: number, month: number): CalendarDay[] {
         date.getFullYear() === year && date.getMonth() + 1 === month,
     };
   });
-}
-
-function isPendingTransaction(transaction: Transaction) {
-  return transaction.sync_state !== "synced";
 }
 
 function CalendarGrid({
@@ -226,6 +242,7 @@ export function CalendarScreen() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
+  const { accounts, categoriesById } = useWorkspace();
   const {
     conflictCount,
     failedCount,
@@ -240,21 +257,78 @@ export function CalendarScreen() {
   );
   const [mode, setMode] = useState<LedgerMode>("list");
   const [filter, setFilter] = useState<LedgerFilter>("all");
+  const [accountFilter, setAccountFilter] = useState<string>("all");
+  const [rangePreset, setRangePreset] =
+    useState<LedgerSearchRangePreset>("month");
+  const [customStartDate, setCustomStartDate] = useState("");
+  const [customEndDate, setCustomEndDate] = useState("");
   const [search, setSearch] = useState("");
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [selectedTransaction, setSelectedTransaction] =
     useState<Transaction | null>(null);
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [recentlyDeleted, setRecentlyDeleted] = useState<{
+    idempotencyKey: string;
+    transaction: Transaction;
+  } | null>(null);
+
+  const restoreMutation = useRestoreTransaction();
 
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth() + 1;
-  const {
-    data: transactions = [],
-    isCacheComplete,
-    isError,
-    isLoading,
-    isRefetching,
-    refetch,
-  } = useTransactions(year, month);
+  const searchRange = useMemo(
+    () =>
+      resolveLedgerSearchRange({
+        customEndDate,
+        customStartDate,
+        preset: rangePreset,
+        referenceMonth: month,
+        referenceYear: year,
+      }),
+    [customEndDate, customStartDate, month, rangePreset, year],
+  );
+  const isRangeMode = mode === "list" && rangePreset !== "month";
+
+  const monthQuery = useTransactions(year, month);
+  const rangeQuery = useTransactionRangeSearch({
+    enabled: isRangeMode,
+    endDate: searchRange.endDate,
+    startDate: searchRange.startDate,
+  });
+
+  const transactions = useMemo(
+    () =>
+      isRangeMode
+        ? (rangeQuery.data ?? [])
+        : (monthQuery.data ?? []),
+    [isRangeMode, monthQuery.data, rangeQuery.data],
+  );
+  const isCacheComplete = isRangeMode ? true : monthQuery.isCacheComplete;
+  const isError = isRangeMode ? rangeQuery.isError : monthQuery.isError;
+  const isLoading = isRangeMode ? rangeQuery.isLoading : monthQuery.isLoading;
+  const isRefetching = isRangeMode
+    ? rangeQuery.isRefetching
+    : monthQuery.isRefetching;
+  const refetch = isRangeMode ? rangeQuery.refetch : monthQuery.refetch;
+
+  const accountNamesById = useMemo(
+    () => Object.fromEntries(accounts.map((item) => [item.id, item.name])),
+    [accounts],
+  );
+  const effectiveAccountFilter =
+    accountFilter === "all" ||
+    accounts.some((account) => account.id === accountFilter)
+      ? accountFilter
+      : "all";
+  const scopedTransactions = useMemo(
+    () =>
+      effectiveAccountFilter === "all"
+        ? transactions
+        : transactions.filter(
+            (transaction) => transaction.account_id === effectiveAccountFilter,
+          ),
+    [effectiveAccountFilter, transactions],
+  );
 
   const {
     confirmed: baseTransactions,
@@ -262,8 +336,8 @@ export function CalendarScreen() {
     excludedCurrencyCount: excludedCount,
     unsyncedLocalCount,
   } = useMemo(
-    () => partitionTransactionsForReporting(transactions, currency.code),
-    [currency.code, transactions],
+    () => partitionTransactionsForReporting(scopedTransactions, currency.code),
+    [currency.code, scopedTransactions],
   );
   const summary = useMemo(
     () => calcMonthSummary(baseTransactions),
@@ -278,36 +352,20 @@ export function CalendarScreen() {
     [month, year],
   );
 
-  const filteredTransactions = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    return [...transactions]
-      .filter((transaction) => {
-        if (filter === "income" && transaction.type !== "Revenue") return false;
-        if (filter === "outflow" && transaction.type !== "Expenditure") {
-          return false;
-        }
-        if (filter === "pending" && !isPendingTransaction(transaction)) {
-          return false;
-        }
-        if (!query) return true;
-
-        const category = ALL_CATEGORIES[transaction.category_id]?.label ?? "";
-        return [
-          transaction.note,
-          category,
-          transaction.type,
-          String(transaction.amount),
-        ]
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(query);
-      })
-      .sort((first, second) =>
+  const filteredTransactions = useMemo(
+    () =>
+      filterLedgerTransactions(transactions, {
+        accountId: effectiveAccountFilter,
+        categoriesById,
+        filter,
+        query: search,
+      }).sort((first, second) =>
         `${second.transaction_date}-${second.created_at}`.localeCompare(
           `${first.transaction_date}-${first.created_at}`,
         ),
-      );
-  }, [filter, search, transactions]);
+      ),
+    [categoriesById, effectiveAccountFilter, filter, search, transactions],
+  );
 
   const sections = useMemo<LedgerSection[]>(() => {
     const grouped = new Map<string, Transaction[]>();
@@ -368,13 +426,28 @@ export function CalendarScreen() {
   const renderItem = useCallback(
     ({ item }: { item: Transaction }) => (
       <LedgerEntryRow
+        accountName={accountNamesById[item.account_id]}
+        categoriesById={categoriesById}
         currency={currency}
         onPress={() => setSelectedTransaction(item)}
         transaction={item}
       />
     ),
-    [currency],
+    [accountNamesById, categoriesById, currency],
   );
+
+  const handleUndoDelete = useCallback(async () => {
+    if (!recentlyDeleted) return;
+    try {
+      await restoreMutation.mutateAsync({
+        idempotencyKey: recentlyDeleted.idempotencyKey,
+        transaction: recentlyDeleted.transaction,
+      });
+      setRecentlyDeleted(null);
+    } catch (error) {
+      Alert.alert("Could not undo delete", backendErrorMessage(error));
+    }
+  }, [recentlyDeleted, restoreMutation]);
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: LedgerSection }) => (
@@ -402,7 +475,7 @@ export function CalendarScreen() {
         value={mode}
       />
       <PeriodNavigator
-        label={monthLabel}
+        label={isRangeMode ? searchRange.label : monthLabel}
         onNext={() => changeMonth(1)}
         onPrevious={() => changeMonth(-1)}
       />
@@ -523,6 +596,166 @@ export function CalendarScreen() {
           );
         })}
       </View>
+
+      {mode === "list" ? (
+        <View style={styles.multiSearchPanel}>
+          <ScrollView
+            contentContainerStyle={styles.chipScroller}
+            horizontal
+            showsHorizontalScrollIndicator={false}>
+            {RANGE_OPTIONS.map((option) => {
+              const selected = rangePreset === option.value;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  key={option.value}
+                  onPress={() => {
+                    setRangePreset(option.value);
+                    void Haptics.selectionAsync();
+                  }}
+                  style={({ pressed }) => [
+                    styles.compactChip,
+                    selected ? styles.compactChipSelected : null,
+                    { opacity: pressed ? 0.6 : 1 },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.compactChipText,
+                      selected ? styles.compactChipTextSelected : null,
+                    ]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {rangePreset === "custom" ? (
+            <View style={styles.customRangeRow}>
+              <TextInput
+                accessibilityLabel="Search start date"
+                onChangeText={setCustomStartDate}
+                placeholder="Start YYYY-MM-DD"
+                placeholderTextColor={palette.textQuiet}
+                style={styles.customRangeInput}
+                value={customStartDate}
+              />
+              <Text style={styles.customRangeDash}>to</Text>
+              <TextInput
+                accessibilityLabel="Search end date"
+                onChangeText={setCustomEndDate}
+                placeholder="End YYYY-MM-DD"
+                placeholderTextColor={palette.textQuiet}
+                style={styles.customRangeInput}
+                value={customEndDate}
+              />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      <ScrollView
+        contentContainerStyle={styles.accountFilterRow}
+        horizontal
+        showsHorizontalScrollIndicator={false}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: effectiveAccountFilter === "all" }}
+          onPress={() => setAccountFilter("all")}
+          style={({ pressed }) => [
+            styles.compactChip,
+            effectiveAccountFilter === "all" ? styles.compactChipSelected : null,
+            { opacity: pressed ? 0.6 : 1 },
+          ]}>
+          <Text
+            style={[
+              styles.compactChipText,
+              effectiveAccountFilter === "all"
+                ? styles.compactChipTextSelected
+                : null,
+            ]}>
+            All accounts
+          </Text>
+        </Pressable>
+        {accounts.map((account) => {
+          const selected = effectiveAccountFilter === account.id;
+          return (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              key={account.id}
+              onPress={() => setAccountFilter(account.id)}
+              style={({ pressed }) => [
+                styles.compactChip,
+                selected ? styles.compactChipSelected : null,
+                { opacity: pressed ? 0.6 : 1 },
+              ]}>
+              <Text
+                style={[
+                  styles.compactChipText,
+                  selected ? styles.compactChipTextSelected : null,
+                ]}>
+                {account.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          accessibilityLabel="Manage accounts"
+          accessibilityRole="button"
+          onPress={() => setAccountSheetOpen(true)}
+          style={({ pressed }) => [
+            styles.compactChip,
+            { opacity: pressed ? 0.6 : 1 },
+          ]}>
+          <MaterialCommunityIcons
+            color={palette.textMuted}
+            name="cog-outline"
+            size={14}
+          />
+          <Text style={styles.compactChipText}>Accounts</Text>
+        </Pressable>
+      </ScrollView>
+
+      {recentlyDeleted ? (
+        <View accessibilityRole="alert" style={styles.undoBanner}>
+          <MaterialCommunityIcons
+            color={palette.textMuted}
+            name="trash-can-outline"
+            size={16}
+          />
+          <Text numberOfLines={1} style={styles.undoBannerText}>
+            Deleted{" "}
+            {recentlyDeleted.transaction.note ||
+              categoriesById[recentlyDeleted.transaction.category_id]?.label ||
+              "entry"}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={restoreMutation.isPending}
+            onPress={() => void handleUndoDelete()}
+            style={({ pressed }) => [
+              styles.undoButton,
+              { opacity: pressed ? 0.6 : 1 },
+            ]}>
+            <Text style={styles.undoButtonText}>
+              {restoreMutation.isPending ? "Restoring…" : "Undo"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Dismiss undo delete banner"
+            accessibilityRole="button"
+            hitSlop={8}
+            onPress={() => setRecentlyDeleted(null)}>
+            <MaterialCommunityIcons
+              color={palette.textQuiet}
+              name="close"
+              size={16}
+            />
+          </Pressable>
+        </View>
+      ) : null}
 
       {conflictCount > 0 ? (
         <View accessibilityRole="alert" style={styles.conflictBanner}>
@@ -729,6 +962,8 @@ export function CalendarScreen() {
                   ) : (
                     selectedDayTransactions.map((transaction) => (
                       <LedgerEntryRow
+                        accountName={accountNamesById[transaction.account_id]}
+                        categoriesById={categoriesById}
                         currency={currency}
                         key={transaction.id}
                         onPress={() => setSelectedTransaction(transaction)}
@@ -742,10 +977,20 @@ export function CalendarScreen() {
           </ScrollView>
         )}
       </Screen>
-      <ReceiptSheet
+      <TransactionDetailSheet
         onClose={() => setSelectedTransaction(null)}
+        onDeleted={(deleted) =>
+          setRecentlyDeleted({
+            idempotencyKey: generateTransactionIdempotencyKey("update"),
+            transaction: deleted,
+          })
+        }
         transaction={selectedTransaction}
         visible={selectedTransaction != null}
+      />
+      <AccountManagerSheet
+        onClose={() => setAccountSheetOpen(false)}
+        visible={accountSheetOpen}
       />
     </>
   );
@@ -828,6 +1073,95 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(11),
   },
   filterTextSelected: { color: palette.onPrimary },
+  multiSearchPanel: {
+    gap: 10,
+    paddingBottom: 10,
+  },
+  chipScroller: {
+    gap: 8,
+  },
+  accountFilterRow: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  compactChip: {
+    alignItems: "center",
+    borderColor: palette.line,
+    borderCurve: "continuous",
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 38,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+  },
+  compactChipSelected: {
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.textMuted,
+  },
+  compactChipText: {
+    color: palette.textQuiet,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+  },
+  compactChipTextSelected: {
+    color: palette.text,
+  },
+  customRangeRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  customRangeInput: {
+    backgroundColor: palette.surface,
+    borderColor: palette.lineStrong,
+    borderRadius: 10,
+    borderWidth: 1,
+    color: palette.text,
+    flex: 1,
+    fontFamily: fonts.ledger,
+    fontSize: fs(11),
+    minHeight: 42,
+    paddingHorizontal: 10,
+  },
+  customRangeDash: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(10),
+  },
+  undoBanner: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.lineStrong,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  undoBannerText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    minWidth: 0,
+  },
+  undoButton: {
+    borderColor: palette.action,
+    borderRadius: 8,
+    borderWidth: 1,
+    minHeight: 34,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  undoButtonText: {
+    color: palette.action,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+  },
   resultLine: {
     alignItems: "center",
     flexDirection: "row",

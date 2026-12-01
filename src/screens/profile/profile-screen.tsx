@@ -2,6 +2,7 @@ import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { DEFAULT_THEME_ID, THEMES } from "@/theme/themes";
 import { useAppearanceStore } from "@/store/use-appearance-store";
 import { AppLockSettingsPanel } from "@/components/auth/app-lock-settings-panel";
+import { AccountManagerSheet } from "@/components/finance/account-manager-sheet";
 import { ActionButton } from "@/components/finance/action-button";
 import { FinanceField } from "@/components/finance/finance-field";
 import { AppearancePanel } from "@/components/finance/appearance-panel";
@@ -43,6 +44,7 @@ import { Pressable } from "@/components/ui/pressable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ProfileSheet =
+  | "accounts"
   | "name"
   | "currency"
   | "notifications"
@@ -531,6 +533,14 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
 
         <SettingsSection label="Money and attention">
           <SettingRow
+            description="Switch the active account, set opening balances, or add new accounts."
+            icon="wallet-outline"
+            label="Accounts"
+            onPress={() => openSheet("accounts")}
+            signal={palette.signalCyan}
+            value={activeAccount?.name ?? "Cash"}
+          />
+          <SettingRow
             description="New entries use this base; travel never changes it automatically."
             icon="cash-multiple"
             label="Currency"
@@ -939,6 +949,11 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
           </Text>
         </Pressable>
       </FinanceSheet>
+
+      <AccountManagerSheet
+        onClose={closeSheet}
+        visible={activeSheet === "accounts"}
+      />
     </Screen>
   );
 }

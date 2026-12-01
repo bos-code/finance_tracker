@@ -7,11 +7,16 @@ export const APP_ENVIRONMENTS = [
 
 export type AppEnvironment = (typeof APP_ENVIRONMENTS)[number];
 
-export const UI_PREVIEW_ENABLED =
-  process.env.EXPO_PUBLIC_UI_PREVIEW === "1";
+export type RuntimeEnvInput = Record<string, string | undefined>;
 
-function resolveEnvironment(): AppEnvironment {
-  const configured = process.env.EXPO_PUBLIC_APP_ENV;
+export type ResolvedRuntimeEnv = {
+  appEnvironment: AppEnvironment;
+  telegramBotUsername: string | undefined;
+  uiPreviewEnabled: boolean;
+};
+
+function resolveAppEnvironment(env: RuntimeEnvInput): AppEnvironment {
+  const configured = env.EXPO_PUBLIC_APP_ENV?.trim();
   if (configured) {
     if (APP_ENVIRONMENTS.includes(configured as AppEnvironment)) {
       return configured as AppEnvironment;
@@ -23,15 +28,42 @@ function resolveEnvironment(): AppEnvironment {
     );
   }
 
-  if (UI_PREVIEW_ENABLED) return "preview";
-  return process.env.NODE_ENV === "production" ? "production" : "development";
+  if (env.NODE_ENV === "production") {
+    return "production";
+  }
+
+  if (env.EXPO_PUBLIC_UI_PREVIEW === "1") {
+    return "preview";
+  }
+
+  return "development";
 }
 
-export const APP_ENVIRONMENT = resolveEnvironment();
+/**
+ * Resolves runtime environment flags. Production builds strictly forbid preview
+ * fixture mode even when EXPO_PUBLIC_UI_PREVIEW=1 is present.
+ */
+export function resolveRuntimeEnv(
+  env: RuntimeEnvInput = process.env,
+): ResolvedRuntimeEnv {
+  const appEnvironment = resolveAppEnvironment(env);
+  const uiPreviewEnabled =
+    appEnvironment !== "production" && env.EXPO_PUBLIC_UI_PREVIEW === "1";
+
+  return {
+    appEnvironment,
+    telegramBotUsername: env.EXPO_PUBLIC_TELEGRAM_BOT_USERNAME?.trim() || undefined,
+    uiPreviewEnabled,
+  };
+}
+
+const resolvedRuntime = resolveRuntimeEnv(process.env);
+
+export const APP_ENVIRONMENT = resolvedRuntime.appEnvironment;
+export const UI_PREVIEW_ENABLED = resolvedRuntime.uiPreviewEnabled;
 
 /** Public bot handle (no "@"); only used to build the t.me deep link. */
-export const TELEGRAM_BOT_USERNAME =
-  process.env.EXPO_PUBLIC_TELEGRAM_BOT_USERNAME?.trim() || undefined;
+export const TELEGRAM_BOT_USERNAME = resolvedRuntime.telegramBotUsername;
 
 export function getSupabaseRuntimeConfig() {
   const url = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();

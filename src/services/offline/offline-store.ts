@@ -427,6 +427,103 @@ export async function getCachedTransactionsByYear(
   }
 }
 
+export async function getCachedTransactionsInRange(
+  userId: string,
+  workspaceId: string,
+  startDate: string,
+  endDate: string,
+): Promise<TransactionView[]> {
+  try {
+    await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
+    const startParts = parseDateParts(startDate.slice(0, 10));
+    const endParts = parseDateParts(endDate.slice(0, 10));
+    if (!startParts || !endParts) return [];
+
+    const months: [number, number][] = [];
+    let year = startParts[0];
+    let month = startParts[1];
+    while (
+      year < endParts[0] ||
+      (year === endParts[0] && month <= endParts[1])
+    ) {
+      months.push([year, month]);
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+      if (months.length > 120) break;
+    }
+
+    const monthlyRows = await Promise.all(
+      months.map(([y, m]) => getCachedTransactions(userId, workspaceId, y, m)),
+    );
+
+    return dedupeTransactions(
+      monthlyRows.flatMap((rows) => rows ?? []),
+    ).filter(
+      (transaction) =>
+        transaction.lifecycle !== "deleted" &&
+        transaction.transaction_date >= startDate &&
+        transaction.transaction_date <= endDate,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function restoreQueuedDeleteInStore(
+  userId: string,
+  transaction: TransactionView,
+): Promise<boolean> {
+  const parts = parseDateParts(transaction.transaction_date);
+  if (!parts || !transaction.workspace_id) return false;
+  const [year, month] = parts;
+  const queueKey = pendingOpsKey(userId);
+  const cacheKey = txCacheKey(userId, transaction.workspace_id, year, month);
+
+  return withOrderedLocks([queueKey, cacheKey], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const matchingDelete = currentQueue.find(
+      (op) =>
+        op.opType === "delete" &&
+        op.payload.transactionId === transaction.id &&
+        op.status !== "syncing" &&
+        !op.dispatchedPayloadHash,
+    );
+    if (!matchingDelete) return false;
+
+    const nextQueue = currentQueue.filter((op) => op.id !== matchingDelete.id);
+    const currentCache = await readCachedMonthRaw(
+      userId,
+      transaction.workspace_id,
+      year,
+      month,
+    );
+    const restored: TransactionView = {
+      ...transaction,
+      deleted_at: null,
+      lifecycle: "confirmed",
+      sync_error_code: undefined,
+      sync_state: transaction.id.startsWith("local_") ? "queued" : "synced",
+    };
+    const nextCache = dedupeTransactions([
+      ...currentCache.filter((tx) => tx.id !== transaction.id),
+      restored,
+    ]);
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes: [
+        { key: queueKey, value: JSON.stringify(nextQueue) },
+        { key: cacheKey, value: JSON.stringify(nextCache) },
+      ],
+    });
+    return true;
+  });
+}
+
 export async function patchCachedMonth(
   userId: string,
   workspaceId: string,

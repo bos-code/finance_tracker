@@ -24,7 +24,10 @@ export async function getCachedWorkspace(userId: string) {
     ) {
       return null;
     }
-    return value;
+    return {
+      ...value,
+      categories: Array.isArray(value.categories) ? value.categories : [],
+    };
   } catch {
     return null;
   }

@@ -1,5 +1,5 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
-import { ALL_CATEGORIES } from "@/constants/categories";
+import { resolveCategory, type Category } from "@/constants/categories";
 import { formatTransactionSourceLabel } from "@/contracts/backend";
 import type { Transaction } from "@/services/supabase/transaction-service";
 import {
@@ -34,10 +34,14 @@ function formatEntryDate(rawDate: string) {
 }
 
 export function LedgerEntryRow({
+  accountName,
+  categoriesById,
   currency,
   onPress,
   transaction,
 }: {
+  accountName?: string;
+  categoriesById?: Record<string, Category>;
   currency: DisplayCurrency;
   onPress?: () => void;
   transaction: Transaction;
@@ -45,8 +49,12 @@ export function LedgerEntryRow({
   const { fontScale, palette } = useTheme();
   const styles = useStyles(createStyles);
   const stackAmount =
-    Math.max(fontScale, PixelRatio.getFontScale(), fontScale * PixelRatio.getFontScale()) >= 1.45;
-  const category = ALL_CATEGORIES[transaction.category_id];
+    Math.max(
+      fontScale,
+      PixelRatio.getFontScale(),
+      fontScale * PixelRatio.getFontScale(),
+    ) >= 1.45;
+  const category = resolveCategory(transaction.category_id, categoriesById);
   const transactionCurrency = displayCurrencyForCode(
     transaction.currency_code || currency.code,
   );
@@ -78,7 +86,7 @@ export function LedgerEntryRow({
 
   return (
     <Pressable
-      accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${kindLabel}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}${syncLabel ? `, sync status ${syncLabel.toLocaleLowerCase()}` : ""}`}
+      accessibilityLabel={`${transaction.note || category.label}, ${kindLabel}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}${syncLabel ? `, sync status ${syncLabel.toLocaleLowerCase()}` : ""}`}
       accessibilityRole={onPress != null ? "button" : undefined}
       disabled={onPress == null}
       onPress={onPress}
@@ -97,18 +105,24 @@ export function LedgerEntryRow({
       <View style={styles.icon}>
         <MaterialCommunityIcons
           color={palette.textMuted}
-          name={(category?.icon ?? "circle-outline") as never}
+          name={(category.icon || "circle-outline") as never}
           size={19}
         />
       </View>
       <View style={[styles.copy, stackAmount ? styles.copyStacked : null]}>
         <Text numberOfLines={1} style={styles.name}>
-          {transaction.note || category?.label || "Unlabelled entry"}
+          {transaction.note || category.label}
         </Text>
-        <Text numberOfLines={2} style={styles.meta}>
-          {category?.label ?? "Other"} · {sourceLabel} · {dateLabel}
-          {syncLabel ? ` · ${syncLabel}` : ""}
-        </Text>
+        <View style={styles.metaRow}>
+          <View style={styles.sourcePill}>
+            <Text style={styles.sourcePillText}>{sourceLabel}</Text>
+          </View>
+          <Text numberOfLines={2} style={styles.meta}>
+            {category.label}
+            {accountName ? ` · ${accountName}` : ""} · {dateLabel}
+            {syncLabel ? ` · ${syncLabel}` : ""}
+          </Text>
+        </View>
         {stackAmount ? amountNode : null}
       </View>
       {!stackAmount ? amountNode : null}
@@ -139,22 +153,43 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
       marginRight: 12,
       width: 24,
     },
-    copy: { flex: 1, gap: 4, marginRight: 8, minWidth: 0 },
+    copy: { flex: 1, gap: 5, marginRight: 8, minWidth: 0 },
     copyStacked: { marginRight: 0 },
     name: {
       color: palette.text,
       fontFamily: fonts.bodySemiBold,
       fontSize: fs(13),
     },
+    metaRow: {
+      alignItems: "center",
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+    sourcePill: {
+      borderColor: palette.lineStrong,
+      borderRadius: 6,
+      borderWidth: 1,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+    },
+    sourcePillText: {
+      color: palette.textMuted,
+      fontFamily: fonts.ledger,
+      fontSize: fs(7),
+      letterSpacing: 0.45,
+      textTransform: "uppercase",
+    },
     meta: {
       color: palette.textQuiet,
+      flexShrink: 1,
       fontFamily: fonts.ledger,
       fontSize: fs(8),
       letterSpacing: 0.35,
     },
     amount: {
       flexShrink: 0,
-      fontFamily: fonts.ledger,
+      fontFamily: fonts.ledgerBold,
       fontSize: fs(11),
       fontVariant: ["tabular-nums"],
       textAlign: "right",

@@ -18,17 +18,20 @@ import {
   enqueueMutationWithCache,
   getCachedTransactions,
   getCachedTransactionsByYear,
+  getCachedTransactionsInRange,
   hasMonthServerSnapshot,
   isYearCached,
   markYearCached,
   patchCachedMonth,
   replaceCachedTransaction,
+  restoreQueuedDeleteInStore,
   setCachedTransactions,
 } from "@/services/offline/offline-store";
 import type {
   PendingCreate,
   PendingDelete,
   PendingUpdate,
+  StagedReceiptAttachment,
 } from "@/services/offline/pending-op";
 import { multiplyByExchangeRate } from "@/utils/money";
 
@@ -61,6 +64,7 @@ export type {
 type CreateOptions = {
   idempotencyKey?: string;
   isOnline?: boolean;
+  pendingAttachment?: StagedReceiptAttachment;
   queueOnNetworkFailure?: boolean;
   source?: TransactionSource;
 };
@@ -187,6 +191,7 @@ async function createQueuedTransaction(
   data: TransactionInsert,
   identity: ReturnType<typeof operationIdentity>,
   source: TransactionSource,
+  pendingAttachment?: StagedReceiptAttachment,
 ) {
   const createdAt = new Date().toISOString();
   const id = `local_${identity.id.slice(3)}`;
@@ -206,7 +211,12 @@ async function createQueuedTransaction(
   const operation: PendingCreate = {
     ...pendingBase("create", data.user_id, identity),
     opType: "create",
-    payload: { data, source, tempId: id },
+    payload: {
+      data,
+      ...(pendingAttachment ? { pendingAttachment } : {}),
+      source,
+      tempId: id,
+    },
   };
   await enqueueCreateWithCache(data.user_id, operation, localTransaction);
   return localTransaction;
@@ -227,7 +237,14 @@ export async function createTransaction(
     idempotencyKey: normalized.idempotencyKey ?? generated.idempotencyKey,
   };
 
-  if (!isOnline) return createQueuedTransaction(data, identity, source);
+  if (!isOnline) {
+    return createQueuedTransaction(
+      data,
+      identity,
+      source,
+      normalized.pendingAttachment,
+    );
+  }
 
   try {
     const saved = await mutateTransaction({
@@ -254,7 +271,12 @@ export async function createTransaction(
       backendError.code === "NETWORK_UNAVAILABLE" &&
       normalized.queueOnNetworkFailure !== false
     ) {
-      return createQueuedTransaction(data, identity, source);
+      return createQueuedTransaction(
+        data,
+        identity,
+        source,
+        normalized.pendingAttachment,
+      );
     }
     throw backendError;
   }
@@ -634,4 +656,150 @@ export async function getTransactionsByMonth(
     isOnline,
   );
   return result.transactions;
+}
+
+/** Restores a soft-deleted transaction via RPC (preserving ID/receipts) or offline undo. */
+export async function restoreTransaction(
+  transaction: Transaction,
+  options: { idempotencyKey?: string; isOnline?: boolean } = {},
+): Promise<Transaction> {
+  const isOnline = options.isOnline ?? true;
+  const restoredPending = await restoreQueuedDeleteInStore(
+    transaction.user_id,
+    transaction,
+  );
+  if (restoredPending) {
+    return {
+      ...transaction,
+      deleted_at: null,
+      lifecycle: "confirmed",
+      sync_error_code: undefined,
+      sync_state: transaction.id.startsWith("local_") ? "queued" : "synced",
+    };
+  }
+
+  const key =
+    options.idempotencyKey ??
+    `transaction:restore:${transaction.id}:${randomToken()}`.slice(0, 128);
+
+  if (!isOnline || transaction.id.startsWith("local_")) {
+    return createTransaction(
+      {
+        account_id: transaction.account_id,
+        amount: transaction.amount,
+        base_currency_code: transaction.base_currency_code,
+        category_id: transaction.category_id,
+        currency_code: transaction.currency_code,
+        exchange_rate: transaction.exchange_rate,
+        note: transaction.note,
+        transaction_date: transaction.transaction_date,
+        type: transaction.type,
+        user_id: transaction.user_id,
+        workspace_id: transaction.workspace_id,
+      },
+      {
+        idempotencyKey: key,
+        isOnline,
+        source: transaction.source,
+      },
+    );
+  }
+
+  try {
+    const { data: restored, error } = await supabaseClient
+      .rpc("restore_transaction", {
+        p_idempotency_key: key,
+        p_transaction_id: transaction.id,
+      })
+      .single();
+    if (error) throw toBackendError(error, "TRANSACTION_WRITE_FAILED");
+    const synced = toSyncedTransaction(restored);
+    const [year, month] = parseDateParts(synced.transaction_date);
+    await patchCachedMonth(
+      synced.user_id,
+      synced.workspace_id,
+      year,
+      month,
+      (transactions) => [
+        ...transactions.filter((item) => item.id !== synced.id),
+        synced,
+      ],
+    );
+    return synced;
+  } catch (error) {
+    const backendError = toBackendError(error, "TRANSACTION_WRITE_FAILED");
+    if (backendError.code === "BACKEND_NOT_READY") {
+      return createTransaction(
+        {
+          account_id: transaction.account_id,
+          amount: transaction.amount,
+          base_currency_code: transaction.base_currency_code,
+          category_id: transaction.category_id,
+          currency_code: transaction.currency_code,
+          exchange_rate: transaction.exchange_rate,
+          note: transaction.note,
+          transaction_date: transaction.transaction_date,
+          type: transaction.type,
+          user_id: transaction.user_id,
+          workspace_id: transaction.workspace_id,
+        },
+        {
+          idempotencyKey: key,
+          isOnline,
+          source: transaction.source,
+        },
+      );
+    }
+    throw backendError;
+  }
+}
+
+/** Searches transactions across an arbitrary multi-month date range cleanly. */
+export async function listTransactionsInRange(params: {
+  endDate: string;
+  isOnline?: boolean;
+  startDate: string;
+  userId: string;
+  workspaceId: string;
+}): Promise<Transaction[]> {
+  const { endDate, isOnline = true, startDate, userId, workspaceId } = params;
+  const cached = await getCachedTransactionsInRange(
+    userId,
+    workspaceId,
+    startDate,
+    endDate,
+  );
+  if (!isOnline) {
+    return cached;
+  }
+
+  try {
+    const serverRows = await listTransactionsPaginated({
+      endDate,
+      startDate,
+      userId,
+      workspaceId,
+    });
+    const pendingLocal = cached.filter((tx) => tx.sync_state !== "synced");
+    const merged = new Map<string, Transaction>();
+    for (const row of serverRows) merged.set(row.id, row);
+    for (const row of pendingLocal) {
+      if (row.lifecycle !== "deleted") {
+        merged.set(row.id, row);
+      } else {
+        merged.delete(row.id);
+      }
+    }
+    return [...merged.values()].sort((left, right) =>
+      `${right.transaction_date}-${right.created_at}`.localeCompare(
+        `${left.transaction_date}-${left.created_at}`,
+      ),
+    );
+  } catch (error) {
+    const backendError = toBackendError(error, "TRANSACTION_READ_FAILED");
+    if (backendError.code === "NETWORK_UNAVAILABLE") {
+      return cached;
+    }
+    throw backendError;
+  }
 }

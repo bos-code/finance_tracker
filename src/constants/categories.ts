@@ -1,8 +1,25 @@
+import type {
+  TransactionType,
+  WorkspaceCategoryContract,
+} from "../contracts/backend.ts";
+
 export type Category = {
   id: string;
   label: string;
   icon: string;
   color: string;
+  isCustom?: boolean;
+  isArchived?: boolean;
+  type?: TransactionType;
+};
+
+export const UNCATEGORIZED_CATEGORY_ID = "uncategorized";
+
+export const UNCATEGORIZED_CATEGORY: Category = {
+  id: UNCATEGORIZED_CATEGORY_ID,
+  label: "Uncategorized",
+  icon: "tag-outline",
+  color: "#64748b",
 };
 
 export const EXPENDITURE_CATEGORIES: Category[] = [
@@ -117,10 +134,124 @@ export const REVENUE_CATEGORIES: Category[] = [
   },
 ];
 
-/** Lookup map combining both lists — used by calendar & stats. */
+/** Lookup map combining built-in lists plus the uncategorized fallback. */
 export const ALL_CATEGORIES: Record<string, Category> = Object.fromEntries(
-  [...EXPENDITURE_CATEGORIES, ...REVENUE_CATEGORIES].map((category) => [
-    category.id,
-    category,
-  ]),
+  [
+    ...EXPENDITURE_CATEGORIES,
+    ...REVENUE_CATEGORIES,
+    UNCATEGORIZED_CATEGORY,
+  ].map((category) => [category.id, category]),
 );
+
+function fromWorkspaceRow(row: WorkspaceCategoryContract): Category {
+  return {
+    color: row.signal_color,
+    icon: row.icon_name,
+    id: row.category_id,
+    isArchived: row.is_archived,
+    isCustom: !ALL_CATEGORIES[row.category_id],
+    label: row.label,
+    type: row.type,
+  };
+}
+
+/**
+ * Merges built-in categories for `type` with persisted workspace categories,
+ * preserving built-in IDs and always including the `uncategorized` fallback.
+ */
+export function mergeWorkspaceCategories(
+  type: TransactionType,
+  workspaceCategories: readonly WorkspaceCategoryContract[] = [],
+  options: { includeArchived?: boolean; includeUncategorized?: boolean } = {},
+): Category[] {
+  const { includeArchived = false, includeUncategorized = true } = options;
+  const builtins =
+    type === "Revenue" ? REVENUE_CATEGORIES : EXPENDITURE_CATEGORIES;
+  const overrides = new Map<string, WorkspaceCategoryContract>();
+
+  for (const row of workspaceCategories) {
+    overrides.set(row.category_id, row);
+  }
+
+  const merged: Category[] = [];
+  const seen = new Set<string>();
+
+  for (const base of builtins) {
+    seen.add(base.id);
+    const override = overrides.get(base.id);
+    if (override) {
+      if (override.is_archived && !includeArchived) continue;
+      merged.push(fromWorkspaceRow({ ...override, type }));
+    } else {
+      merged.push({ ...base, type });
+    }
+  }
+
+  for (const row of workspaceCategories) {
+    if (seen.has(row.category_id)) continue;
+    if (row.category_id === UNCATEGORIZED_CATEGORY_ID) continue;
+    if (row.type !== type) continue;
+    if (row.is_archived && !includeArchived) continue;
+    seen.add(row.category_id);
+    merged.push(fromWorkspaceRow(row));
+  }
+
+  if (includeUncategorized) {
+    const uncategorizedOverride = overrides.get(UNCATEGORIZED_CATEGORY_ID);
+    merged.push(
+      uncategorizedOverride
+        ? {
+            ...fromWorkspaceRow(uncategorizedOverride),
+            isArchived: false,
+            type,
+          }
+        : { ...UNCATEGORIZED_CATEGORY, type },
+    );
+  }
+
+  return merged;
+}
+
+/** Builds a lookup map of built-in + workspace categories by ID. */
+export function buildCategoryLookup(
+  workspaceCategories: readonly WorkspaceCategoryContract[] = [],
+): Record<string, Category> {
+  const lookup: Record<string, Category> = { ...ALL_CATEGORIES };
+  for (const row of workspaceCategories) {
+    lookup[row.category_id] = fromWorkspaceRow(row);
+  }
+  lookup[UNCATEGORIZED_CATEGORY_ID] ??= UNCATEGORIZED_CATEGORY;
+  return lookup;
+}
+
+/** Resolves a category by ID from merged/workspace categories, defaulting to Uncategorized. */
+export function resolveCategory(
+  categoryId: string | null | undefined,
+  categoriesOrLookup?: readonly Category[] | Record<string, Category>,
+): Category {
+  const normalizedId = categoryId?.trim();
+  if (!normalizedId) return UNCATEGORIZED_CATEGORY;
+
+  if (Array.isArray(categoriesOrLookup)) {
+    const found = categoriesOrLookup.find(
+      (category) => category.id === normalizedId,
+    );
+    if (found) return found;
+  } else if (categoriesOrLookup && normalizedId in categoriesOrLookup) {
+    return (categoriesOrLookup as Record<string, Category>)[normalizedId];
+  }
+
+  return ALL_CATEGORIES[normalizedId] ?? UNCATEGORIZED_CATEGORY;
+}
+
+/** Generates a safe lowercase category_id slug for new custom categories. */
+export function createCustomCategoryId(label: string): string {
+  const stem = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 40);
+  const suffix = Math.random().toString(36).slice(2, 6);
+  return `${stem || "custom"}_${suffix}`;
+}

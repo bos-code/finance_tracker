@@ -13,6 +13,7 @@ import {
 import { ConflictResolverSheet } from "@/components/finance/conflict-resolver-sheet";
 import { createSessionEpochTracker } from "@/features/auth/session-guard";
 import { useAuth } from "@/hooks/use-auth";
+import { attachmentKeys } from "@/hooks/use-attachments";
 import { useNetwork } from "@/hooks/use-network";
 import { transactionKeys } from "@/hooks/use-transactions";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -219,9 +220,14 @@ export function OfflineProvider({ children }: PropsWithChildren) {
           await refreshPendingCount();
           if (!epochTrackerRef.current.isActive(epoch, targetScope)) return;
           if (result.synced > 0) {
-            await queryClient.invalidateQueries({
-              queryKey: transactionKeys.all,
-            });
+            await Promise.all([
+              queryClient.invalidateQueries({
+                queryKey: transactionKeys.all,
+              }),
+              queryClient.invalidateQueries({
+                queryKey: attachmentKeys.all,
+              }),
+            ]);
             if (!epochTrackerRef.current.isActive(epoch, targetScope)) return;
             setJustSyncedScope(targetScope);
             if (syncedTimer.current) clearTimeout(syncedTimer.current);

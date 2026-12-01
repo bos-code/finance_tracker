@@ -7,9 +7,10 @@ import { SummaryRail } from "@/components/finance/summary-rail";
 import { Pressable } from "@/components/ui/pressable";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import { ALL_CATEGORIES } from "@/constants/categories";
+import { resolveCategory } from "@/constants/categories";
 import { useOffline } from "@/context/offline-context";
 import { useTransactions } from "@/hooks/use-transactions";
+import { useWorkspace } from "@/hooks/use-workspace";
 import {
   calcCategoryBreakdown,
   calcMonthSummary,
@@ -231,6 +232,7 @@ export function StatsScreen() {
   const { fontScale: systemFontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isOnline } = useOffline();
+  const { categoriesById } = useWorkspace();
   const styles = useStyles(createStyles);
   const currency = useAppStore((state) => state.currency);
   const [periodMode, setPeriodMode] = useState<PeriodMode>("month");
@@ -339,8 +341,7 @@ export function StatsScreen() {
       : String(year);
   const largestCategory = breakdown[0];
   const largestCategoryLabel = largestCategory
-    ? (ALL_CATEGORIES[largestCategory.category_id]?.label ??
-      largestCategory.category_id)
+    ? resolveCategory(largestCategory.category_id, categoriesById).label
     : null;
   const flowLabel = isOutflow ? "outflow" : "income";
   const accent = isOutflow ? palette.signalAmber : palette.signalMoss;
@@ -614,7 +615,10 @@ export function StatsScreen() {
                 </View>
 
                 {breakdown.map((item, index) => {
-                  const category = ALL_CATEGORIES[item.category_id];
+                  const category = resolveCategory(
+                    item.category_id,
+                    categoriesById,
+                  );
                   return (
                     <View key={item.category_id} style={styles.categoryRow}>
                       <Text style={styles.categoryRank}>
@@ -635,7 +639,7 @@ export function StatsScreen() {
                           stackCategoryAmount ? styles.categoryCopyStacked : null,
                         ]}>
                         <Text style={styles.categoryName}>
-                          {category?.label ?? item.category_id}
+                          {category.label}
                         </Text>
                         <Text style={styles.categoryShare}>
                           {item.percentage.toFixed(1)}% OF {flowLabel.toLocaleUpperCase()}
