@@ -25,14 +25,20 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Install backend server dependencies
+        run: pnpm --dir server install --frozen-lockfile --ignore-workspace
+
       - name: Typecheck
         run: pnpm exec tsc --noEmit
+
+      - name: Typecheck backend server
+        run: pnpm --dir server run typecheck
 
       - name: Lint
         run: pnpm lint
