@@ -6,6 +6,13 @@ import { runFullOrphanCleanup } from "../../server/src/cleanup.ts";
 import { createDeleteAccountRunner } from "../../server/src/delete-account-adapter.ts";
 import { readServerEnv } from "../../server/src/env.ts";
 import { createTelegramUpdateProcessor } from "../../server/src/telegram-adapter.ts";
+import {
+  CLEANUP_CRON_EXPRESSION,
+  CLEANUP_ORPHANS_QUEUE,
+  startJobSystem,
+  TELEGRAM_PROCESS_QUEUE,
+} from "../../server/src/jobs.ts";
+import { createServerRuntime } from "../../server/src/index.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers / Fakes
@@ -764,4 +771,215 @@ test("createTelegramUpdateProcessor wires handleTelegramUpdate without Deno glob
   assert.equal(result.status, "processed");
   assert.equal(sentMessages.length, 1);
   assert.match(sentMessages[0].text, /spent 2500 on lunch/);
+});
+
+test("startJobSystem falls back cleanly without DATABASE_URL and wires pg-boss queues + cron toggle when enabled", async () => {
+  const disabled = await startJobSystem({
+    databaseUrl: undefined,
+    disableInternalCron: false,
+    processTelegramUpdate: async () => ({ status: "processed" }),
+    runCleanup: async () => ({
+      batches_executed: 0,
+      dry_run: false,
+      failed: 0,
+      inspected: 0,
+      photos_failed: 0,
+      photos_inspected: 0,
+      photos_removed: 0,
+      removed: 0,
+      statements_failed: 0,
+      statements_inspected: 0,
+      statements_removed: 0,
+    }),
+  });
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.enqueueTelegramUpdate, undefined);
+  await disabled.stop();
+
+  const makeFakeBoss = () => {
+    const createdQueues = [];
+    const workers = new Map();
+    const schedules = [];
+    const sent = [];
+    let started = false;
+    let stoppedWith = null;
+
+    return {
+      boss: {
+        async createQueue(name) {
+          createdQueues.push(name);
+        },
+        on() {},
+        async schedule(name, cron, data, options) {
+          schedules.push({ cron, data, name, options });
+        },
+        async send(name, data, options) {
+          sent.push({ data, name, options });
+          return "job-1";
+        },
+        async start() {
+          started = true;
+        },
+        async stop(options) {
+          stoppedWith = options;
+        },
+        async work(name, handler) {
+          workers.set(name, handler);
+          return `worker-${name}`;
+        },
+      },
+      createdQueues,
+      getStarted: () => started,
+      getStoppedWith: () => stoppedWith,
+      schedules,
+      sent,
+      workers,
+    };
+  };
+
+  // Internal cron enabled
+  const processedUpdates = [];
+  const cleanupRuns = [];
+  const fake1 = makeFakeBoss();
+  const activeWithCron = await startJobSystem({
+    boss: fake1.boss,
+    databaseUrl: "postgres://user:pass@localhost:5432/postgres",
+    disableInternalCron: false,
+    processTelegramUpdate: async (update) => {
+      processedUpdates.push(update.update_id);
+      return { status: "processed" };
+    },
+    runCleanup: async (opts) => {
+      cleanupRuns.push(opts);
+      return {
+        batches_executed: 1,
+        dry_run: opts.dryRun,
+        failed: 0,
+        inspected: 2,
+        photos_failed: 0,
+        photos_inspected: 0,
+        photos_removed: 0,
+        removed: 2,
+        statements_failed: 0,
+        statements_inspected: 0,
+        statements_removed: 0,
+      };
+    },
+  });
+
+  assert.equal(activeWithCron.enabled, true);
+  assert.equal(fake1.getStarted(), true);
+  assert.deepEqual(fake1.createdQueues, [
+    TELEGRAM_PROCESS_QUEUE,
+    CLEANUP_ORPHANS_QUEUE,
+  ]);
+  assert.equal(fake1.schedules.length, 1);
+  assert.equal(fake1.schedules[0].name, CLEANUP_ORPHANS_QUEUE);
+  assert.equal(fake1.schedules[0].cron, CLEANUP_CRON_EXPRESSION);
+
+  await activeWithCron.enqueueTelegramUpdate({ update_id: 4242 });
+  assert.equal(fake1.sent.length, 1);
+  assert.equal(fake1.sent[0].name, TELEGRAM_PROCESS_QUEUE);
+  assert.equal(fake1.sent[0].options.singletonKey, "telegram-update-4242");
+
+  // pg-boss v10 delivers arrays of jobs to workers
+  await fake1.workers.get(TELEGRAM_PROCESS_QUEUE)([
+    { data: { update_id: 4242 }, id: "job-1" },
+  ]);
+  assert.deepEqual(processedUpdates, [4242]);
+
+  await fake1.workers.get(CLEANUP_ORPHANS_QUEUE)([{ data: {}, id: "job-2" }]);
+  assert.deepEqual(cleanupRuns, [{ dryRun: false }]);
+
+  await activeWithCron.stop();
+  assert.deepEqual(fake1.getStoppedWith(), { graceful: true, timeout: 10_000 });
+
+  // Internal cron disabled (DISABLE_INTERNAL_CRON=1 for PXXL external cron)
+  const fake2 = makeFakeBoss();
+  const activeNoCron = await startJobSystem({
+    boss: fake2.boss,
+    databaseUrl: "postgres://user:pass@localhost:5432/postgres",
+    disableInternalCron: true,
+    processTelegramUpdate: async () => ({ status: "processed" }),
+    runCleanup: async () => {
+      throw new Error("should not register cleanup worker");
+    },
+  });
+
+  assert.equal(activeNoCron.enabled, true);
+  assert.deepEqual(fake2.createdQueues, [TELEGRAM_PROCESS_QUEUE]);
+  assert.equal(fake2.schedules.length, 0);
+  await activeNoCron.stop();
+});
+
+test("createServerRuntime validates required Supabase config and exposes a configured Hono app without binding a port", async () => {
+  await assert.rejects(
+    async () =>
+      createServerRuntime({
+        cronSecretToken: "cron",
+        databaseUrl: undefined,
+        disableInternalCron: true,
+        geminiApiKey: undefined,
+        geminiDailyGlobalLimit: 300,
+        geminiDailyUserLimit: 30,
+        geminiModel: undefined,
+        host: "0.0.0.0",
+        port: 3000,
+        supabaseAnonKey: "",
+        supabaseServiceRoleKey: "",
+        supabaseUrl: "",
+        telegramBotToken: "",
+        telegramWebhookSecret: "",
+      }),
+    /SUPABASE_URL/,
+  );
+
+  const runtime = await createServerRuntime(
+    {
+      cronSecretToken: "cron-secret",
+      databaseUrl: undefined,
+      disableInternalCron: true,
+      geminiApiKey: undefined,
+      geminiDailyGlobalLimit: 300,
+      geminiDailyUserLimit: 30,
+      geminiModel: undefined,
+      host: "0.0.0.0",
+      port: 4123,
+      supabaseAnonKey: "anon-key",
+      supabaseServiceRoleKey: "srv-key",
+      supabaseUrl: "https://example.supabase.co",
+      telegramBotToken: "123:abc",
+      telegramWebhookSecret: "tg-secret",
+    },
+    {
+      createAdminClient: () => ({
+        auth: {
+          admin: { deleteUser: async () => ({ error: null }) },
+          getUser: async () => ({ data: { user: null }, error: null }),
+        },
+        from: () => ({
+          delete: () => ({ eq: async () => ({ error: null }) }),
+          select: () => ({
+            eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
+          }),
+          update: () => ({ eq: async () => ({ error: null }) }),
+        }),
+        rpc: async () => ({ data: null, error: null }),
+        storage: {
+          from: () => ({
+            list: async () => ({ data: [], error: null }),
+            remove: async () => ({ error: null }),
+          }),
+        },
+      }),
+    },
+  );
+
+  const healthRes = await runtime.app.request("/health");
+  assert.equal(healthRes.status, 200);
+  assert.deepEqual(await healthRes.json(), {
+    ok: true,
+    service: "finance-tracker-backend",
+  });
+  await runtime.stop();
 });
