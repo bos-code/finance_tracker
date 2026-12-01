@@ -9,9 +9,18 @@ import {
 } from "@/contracts/backend";
 import {
   applyTransactionQueueScope,
+  atomicQueueAndCacheWrite,
   enqueuePendingOperation,
+  migratePendingOpRecord,
+  recoverAtomicWriteJournal,
   remapPendingTransactionId,
+  resolveConflictOpAcceptServer,
+  resolveConflictOpKeepLocal,
+  type AtomicWriteEntry,
+  type PendingCreate,
+  type PendingDelete,
   type PendingOp,
+  type PendingUpdate,
   type TransactionQueueScope,
 } from "@/features/transactions/offline-queue";
 
@@ -19,6 +28,7 @@ const CACHE_VERSION = "v3";
 const QUEUE_VERSION = "v2";
 const CACHE_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/transactions`;
 const QUEUE_PREFIX = `@finance-tracker/offline/${QUEUE_VERSION}/pending`;
+const LAST_SYNCED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/last-synced`;
 const LEGACY_CACHE_PREFIX = "@finance-tracker/offline/v2/transactions";
 const LEGACY_PENDING_OPS_KEY = "@offline_pending_ops";
 const LEGACY_MIGRATION_PREFIX =
@@ -39,6 +49,22 @@ function pendingOpsKey(userId: string) {
   return `${QUEUE_PREFIX}/${userId}`;
 }
 
+function journalKeyForUser(userId: string) {
+  return `${QUEUE_PREFIX}/journal/${userId}`;
+}
+
+function lastSyncedKey(userId: string, workspaceId: string) {
+  return `${LAST_SYNCED_PREFIX}/${userId}/${workspaceId}`;
+}
+
+function parseDateParts(date: string): [number, number] | null {
+  const [year, month] = date.split("-").map(Number);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return null;
+  }
+  return [year, month];
+}
+
 async function withKeyLock<T>(key: string, task: () => Promise<T>) {
   const previous = locks.get(key) ?? Promise.resolve();
   let release: () => void = () => {};
@@ -55,6 +81,18 @@ async function withKeyLock<T>(key: string, task: () => Promise<T>) {
     release();
     if (locks.get(key) === tail) locks.delete(key);
   }
+}
+
+async function withOrderedLocks<T>(
+  keys: string[],
+  task: () => Promise<T>,
+): Promise<T> {
+  const uniqueKeys = [...new Set(keys)];
+  const runAt = (index: number): Promise<T> => {
+    if (index >= uniqueKeys.length) return task();
+    return withKeyLock(uniqueKeys[index], () => runAt(index + 1));
+  };
+  return runAt(0);
 }
 
 function parseJsonArray(raw: string | null): unknown[] {
@@ -253,6 +291,7 @@ export async function getCachedTransactions(
   month: number,
 ): Promise<TransactionView[] | null> {
   try {
+    await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
     const key = txCacheKey(userId, workspaceId, year, month);
     const raw = await AsyncStorage.getItem(key);
     if (raw) {
@@ -276,6 +315,7 @@ export async function getCachedTransactionsByYear(
   year: number,
 ) {
   try {
+    await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
     const prefix = `${CACHE_PREFIX}/${userId}/${workspaceId}/${year}/`;
     const keys = (await AsyncStorage.getAllKeys()).filter((key) =>
       key.startsWith(prefix),
@@ -413,147 +453,52 @@ function normalizePendingOperation(
   value: unknown,
   expectedUserId: string,
 ): PendingOp | null {
-  const row = objectValue(value);
-  const payload = objectValue(row?.payload);
-  if (!row || !payload || typeof row.id !== "string") return null;
-
-  const opType = row.opType;
-  if (!["create", "update", "delete"].includes(opType)) return null;
-
-  const legacyCreateData = opType === "create" ? payload : null;
-  const nestedCreateData = objectValue(payload.data);
-  const createData = nestedCreateData ?? legacyCreateData;
-  const recordedUserId =
-    typeof row.userId === "string"
-      ? row.userId
-      : typeof createData?.user_id === "string"
-        ? createData.user_id
-        : null;
-
-  // Legacy update/delete entries had no user ownership. Never attribute them
-  // to whichever account happens to sign in next.
-  if (recordedUserId !== expectedUserId) return null;
-
-  const now = Date.now();
-  const createdAt = typeof row.createdAt === "number" ? row.createdAt : now;
-  const base = {
-    id: row.id,
-    userId: expectedUserId,
-    idempotencyKey:
-      typeof row.idempotencyKey === "string" &&
-      row.idempotencyKey.length >= 16
-        ? row.idempotencyKey.slice(0, 128)
-        : stableLegacyKey(opType, row.id, createdAt),
-    status:
-      row.status === "failed" || row.status === "conflict"
-        ? row.status
-        : "queued" as const,
-    retryCount:
-      typeof row.retryCount === "number" && row.retryCount >= 0
-        ? row.retryCount
-        : 0,
-    nextRetryAt:
-      typeof row.nextRetryAt === "number" ? row.nextRetryAt : 0,
-    lastAttemptAt:
-      typeof row.lastAttemptAt === "number" ? row.lastAttemptAt : null,
-    lastError: objectValue(row.lastError) as PendingOp["lastError"],
-    createdAt,
-    updatedAt: typeof row.updatedAt === "number" ? row.updatedAt : createdAt,
-  };
-
-  if (opType === "create") {
-    if (
-      !createData ||
-      typeof createData.type !== "string" ||
-      typeof createData.amount !== "number" ||
-      typeof createData.category_id !== "string" ||
-      typeof createData.transaction_date !== "string"
-    ) {
-      return null;
-    }
+  const migrated = migratePendingOpRecord(value, { expectedUserId });
+  if (!migrated) return null;
+  if (migrated.idempotencyKey.length < 16) {
     return {
-      ...base,
-      opType: "create",
-      payload: {
-        data: {
-          user_id: expectedUserId,
-          ...(typeof createData.workspace_id === "string"
-            ? { workspace_id: createData.workspace_id }
-            : {}),
-          ...(typeof createData.account_id === "string"
-            ? { account_id: createData.account_id }
-            : {}),
-          type: createData.type,
-          amount: createData.amount,
-          note: typeof createData.note === "string" ? createData.note : "",
-          category_id: createData.category_id,
-          transaction_date: createData.transaction_date,
-          ...(typeof createData.currency_code === "string"
-            ? { currency_code: createData.currency_code }
-            : {}),
-          ...(typeof createData.base_currency_code === "string"
-            ? { base_currency_code: createData.base_currency_code }
-            : {}),
-          ...(typeof createData.exchange_rate === "number"
-            ? { exchange_rate: createData.exchange_rate }
-            : {}),
-        },
-        source: payload.source ?? "mobile_app",
-        tempId:
-          typeof payload.tempId === "string" ? payload.tempId : row.id,
-      },
-    } as PendingOp;
+      ...migrated,
+      idempotencyKey: stableLegacyKey(
+        migrated.opType,
+        migrated.id,
+        migrated.createdAt,
+      ),
+    };
   }
-
-  if (typeof payload.transactionId !== "string") return null;
-  const sharedPayload = {
-    expectedRevision:
-      typeof payload.expectedRevision === "number"
-        ? payload.expectedRevision
-        : null,
-    transactionDate:
-      typeof payload.transactionDate === "string"
-        ? payload.transactionDate
-        : "",
-    transactionId: payload.transactionId,
-    workspaceId:
-      typeof payload.workspaceId === "string" ? payload.workspaceId : "",
-  };
-
-  if (opType === "update") {
-    return {
-      ...base,
-      opType: "update",
-      payload: {
-        ...sharedPayload,
-        data: objectValue(payload.data) ?? {},
-      },
-    } as PendingOp;
-  }
-
-  return { ...base, opType: "delete", payload: sharedPayload } as PendingOp;
+  return migrated;
 }
 
-async function ensureLegacyMigration(userId: string) {
+async function readPendingOpsUnlocked(userId: string): Promise<PendingOp[]> {
+  await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
+  return parseJsonArray(await AsyncStorage.getItem(pendingOpsKey(userId)))
+    .map((value) => normalizePendingOperation(value, userId))
+    .filter((value): value is PendingOp => value != null)
+    .sort((left, right) => left.createdAt - right.createdAt);
+}
+
+async function ensureLegacyMigrationUnlocked(userId: string) {
   const markerKey = `${LEGACY_MIGRATION_PREFIX}/${userId}`;
   const key = pendingOpsKey(userId);
-  await withKeyLock(key, async () => {
-    if ((await AsyncStorage.getItem(markerKey)) === "1") return;
+  await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
 
-    const current = parseJsonArray(await AsyncStorage.getItem(key))
-      .map((value) => normalizePendingOperation(value, userId))
-      .filter((value): value is PendingOp => value != null);
-    const legacy = parseJsonArray(
-      await AsyncStorage.getItem(LEGACY_PENDING_OPS_KEY),
-    )
-      .map((value) => normalizePendingOperation(value, userId))
-      .filter((value): value is PendingOp => value != null);
-    const migrated = legacy.reduce(enqueuePendingOperation, current);
+  if ((await AsyncStorage.getItem(markerKey)) === "1") return;
 
-    await AsyncStorage.multiSet([
-      [key, JSON.stringify(migrated)],
-      [markerKey, "1"],
-    ]);
+  const current = parseJsonArray(await AsyncStorage.getItem(key))
+    .map((value) => normalizePendingOperation(value, userId))
+    .filter((value): value is PendingOp => value != null);
+  const legacy = parseJsonArray(
+    await AsyncStorage.getItem(LEGACY_PENDING_OPS_KEY),
+  )
+    .map((value) => normalizePendingOperation(value, userId))
+    .filter((value): value is PendingOp => value != null);
+  const migrated = legacy.reduce(enqueuePendingOperation, current);
+
+  await atomicQueueAndCacheWrite(AsyncStorage, {
+    journalKey: journalKeyForUser(userId),
+    writes: [
+      { key, value: JSON.stringify(migrated) },
+      { key: markerKey, value: "1" },
+    ],
   });
 }
 
@@ -561,27 +506,25 @@ async function mutatePendingOps(
   userId: string,
   mutate: (operations: PendingOp[]) => PendingOp[],
 ) {
-  await ensureLegacyMigration(userId);
   const key = pendingOpsKey(userId);
   return withKeyLock(key, async () => {
-    const current = parseJsonArray(await AsyncStorage.getItem(key))
-      .map((value) => normalizePendingOperation(value, userId))
-      .filter((value): value is PendingOp => value != null);
+    await ensureLegacyMigrationUnlocked(userId);
+    const current = await readPendingOpsUnlocked(userId);
     const next = mutate(current);
-    await AsyncStorage.setItem(key, JSON.stringify(next));
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes: [{ key, value: JSON.stringify(next) }],
+    });
     return next;
   });
 }
 
 export async function getPendingOps(userId: string): Promise<PendingOp[]> {
-  await ensureLegacyMigration(userId);
-  const values = parseJsonArray(
-    await AsyncStorage.getItem(pendingOpsKey(userId)),
-  );
-  return values
-    .map((value) => normalizePendingOperation(value, userId))
-    .filter((value): value is PendingOp => value != null)
-    .sort((left, right) => left.createdAt - right.createdAt);
+  const key = pendingOpsKey(userId);
+  return withKeyLock(key, async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    return readPendingOpsUnlocked(userId);
+  });
 }
 
 export function scopePendingOps(
@@ -601,6 +544,713 @@ export async function addPendingOp(userId: string, operation: PendingOp) {
   }
   return mutatePendingOps(userId, (current) =>
     enqueuePendingOperation(current, operation),
+  );
+}
+
+/**
+ * Atomically appends a queued offline create operation and updates the month
+ * cache behind a rollback journal so a crash/write failure leaves neither skewed.
+ */
+export async function enqueueCreateWithCache(
+  userId: string,
+  operation: PendingCreate,
+  localTransaction: TransactionView,
+): Promise<PendingOp[]> {
+  if (operation.userId !== userId) {
+    throw new Error("Pending operation user does not match its queue owner.");
+  }
+
+  const parts = parseDateParts(localTransaction.transaction_date);
+  if (!parts) {
+    return addPendingOp(userId, operation);
+  }
+  const [year, month] = parts;
+  const queueKey = pendingOpsKey(userId);
+  const cacheKey = txCacheKey(
+    userId,
+    localTransaction.workspace_id,
+    year,
+    month,
+  );
+
+  return withOrderedLocks([queueKey, cacheKey], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const nextQueue = enqueuePendingOperation(currentQueue, operation);
+    const currentCache = await readCachedMonthRaw(
+      userId,
+      localTransaction.workspace_id,
+      year,
+      month,
+    );
+    const nextCache = dedupeTransactions([
+      ...currentCache.filter(
+        (transaction) => transaction.id !== localTransaction.id,
+      ),
+      localTransaction,
+    ]);
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes: [
+        { key: queueKey, value: JSON.stringify(nextQueue) },
+        { key: cacheKey, value: JSON.stringify(nextCache) },
+      ],
+    });
+    return nextQueue;
+  });
+}
+
+/**
+ * Atomically queues an offline update/delete operation together with its month
+ * cache update(s) via the rollback journal.
+ */
+export async function enqueueMutationWithCache(
+  userId: string,
+  operation: PendingUpdate | PendingDelete,
+  options: {
+    transactionDate: string;
+    updatedTransaction?: TransactionView;
+    workspaceId: string;
+  },
+): Promise<PendingOp[]> {
+  if (operation.userId !== userId) {
+    throw new Error("Pending operation user does not match its queue owner.");
+  }
+
+  const oldParts = parseDateParts(options.transactionDate);
+  const newParts = options.updatedTransaction
+    ? parseDateParts(options.updatedTransaction.transaction_date)
+    : null;
+
+  if (!oldParts) {
+    return addPendingOp(userId, operation);
+  }
+
+  const [oldYear, oldMonth] = oldParts;
+  const oldCacheKey = txCacheKey(userId, options.workspaceId, oldYear, oldMonth);
+  const newCacheKey = newParts
+    ? txCacheKey(userId, options.workspaceId, newParts[0], newParts[1])
+    : oldCacheKey;
+  const cacheKeys =
+    oldCacheKey === newCacheKey
+      ? [oldCacheKey]
+      : [oldCacheKey, newCacheKey].sort();
+  const queueKey = pendingOpsKey(userId);
+
+  return withOrderedLocks([queueKey, ...cacheKeys], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const nextQueue = enqueuePendingOperation(currentQueue, operation);
+    const writes: AtomicWriteEntry[] = [
+      { key: queueKey, value: JSON.stringify(nextQueue) },
+    ];
+
+    if (operation.opType === "delete") {
+      const targetId = operation.payload.transactionId;
+      const currentCache = await readCachedMonthRaw(
+        userId,
+        options.workspaceId,
+        oldYear,
+        oldMonth,
+      );
+      const removedLocalCreate =
+        targetId.startsWith("local_") &&
+        !nextQueue.some((item) => item.id === operation.id);
+      const deletedAt = new Date().toISOString();
+      const nextCache = dedupeTransactions(
+        removedLocalCreate
+          ? currentCache.filter((transaction) => transaction.id !== targetId)
+          : currentCache.map((transaction) =>
+              transaction.id === targetId
+                ? {
+                    ...transaction,
+                    deleted_at: deletedAt,
+                    lifecycle: "deleted",
+                    sync_state: "queued",
+                  }
+                : transaction,
+            ),
+      );
+      writes.push({ key: oldCacheKey, value: JSON.stringify(nextCache) });
+    } else if (options.updatedTransaction && newParts) {
+      const targetId = operation.payload.transactionId;
+      const replacement = {
+        ...options.updatedTransaction,
+        sync_error_code: undefined,
+      };
+      if (oldCacheKey === newCacheKey) {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          options.workspaceId,
+          oldYear,
+          oldMonth,
+        );
+        const nextCache = dedupeTransactions([
+          ...currentCache.filter(
+            (transaction) =>
+              transaction.id !== targetId &&
+              transaction.id !== replacement.id,
+          ),
+          replacement,
+        ]);
+        writes.push({ key: oldCacheKey, value: JSON.stringify(nextCache) });
+      } else {
+        const oldCache = await readCachedMonthRaw(
+          userId,
+          options.workspaceId,
+          oldYear,
+          oldMonth,
+        );
+        const newCache = await readCachedMonthRaw(
+          userId,
+          options.workspaceId,
+          newParts[0],
+          newParts[1],
+        );
+        writes.push({
+          key: oldCacheKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              oldCache.filter(
+                (transaction) =>
+                  transaction.id !== targetId &&
+                  transaction.id !== replacement.id,
+              ),
+            ),
+          ),
+        });
+        writes.push({
+          key: newCacheKey,
+          value: JSON.stringify(
+            dedupeTransactions([
+              ...newCache.filter(
+                (transaction) => transaction.id !== replacement.id,
+              ),
+              replacement,
+            ]),
+          ),
+        });
+      }
+    }
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes,
+    });
+    return nextQueue;
+  });
+}
+
+/**
+ * Atomically remaps dependent ops, removes the completed create op, and swaps
+ * the temporary transaction with the permanent server row in the month cache.
+ */
+export async function completeCreateSyncWithCache(
+  userId: string,
+  operationId: string,
+  temporaryId: string,
+  temporaryDate: string,
+  saved: TransactionView,
+): Promise<PendingOp[]> {
+  const oldParts = parseDateParts(temporaryDate);
+  const newParts = parseDateParts(saved.transaction_date);
+  const queueKey = pendingOpsKey(userId);
+  const cacheKeys: string[] = [];
+
+  if (oldParts) {
+    cacheKeys.push(
+      txCacheKey(userId, saved.workspace_id, oldParts[0], oldParts[1]),
+    );
+  }
+  if (newParts) {
+    cacheKeys.push(
+      txCacheKey(userId, saved.workspace_id, newParts[0], newParts[1]),
+    );
+  }
+
+  return withOrderedLocks([queueKey, ...cacheKeys.sort()], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const remapped = remapPendingTransactionId(
+      currentQueue,
+      temporaryId,
+      saved.id,
+    ).filter((operation) => operation.id !== operationId);
+
+    const replacement = { ...saved, sync_error_code: undefined };
+    const writes: AtomicWriteEntry[] = [
+      { key: queueKey, value: JSON.stringify(remapped) },
+    ];
+
+    if (oldParts && newParts) {
+      const oldKey = txCacheKey(
+        userId,
+        saved.workspace_id,
+        oldParts[0],
+        oldParts[1],
+      );
+      const newKey = txCacheKey(
+        userId,
+        saved.workspace_id,
+        newParts[0],
+        newParts[1],
+      );
+      if (oldKey === newKey) {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          saved.workspace_id,
+          oldParts[0],
+          oldParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions([
+              ...currentCache.filter(
+                (transaction) =>
+                  transaction.id !== temporaryId &&
+                  transaction.id !== saved.id,
+              ),
+              replacement,
+            ]),
+          ),
+        });
+      } else {
+        const oldCache = await readCachedMonthRaw(
+          userId,
+          saved.workspace_id,
+          oldParts[0],
+          oldParts[1],
+        );
+        const newCache = await readCachedMonthRaw(
+          userId,
+          saved.workspace_id,
+          newParts[0],
+          newParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              oldCache.filter(
+                (transaction) =>
+                  transaction.id !== temporaryId &&
+                  transaction.id !== saved.id,
+              ),
+            ),
+          ),
+        });
+        writes.push({
+          key: newKey,
+          value: JSON.stringify(
+            dedupeTransactions([
+              ...newCache.filter((transaction) => transaction.id !== saved.id),
+              replacement,
+            ]),
+          ),
+        });
+      }
+    }
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes,
+    });
+    return remapped;
+  });
+}
+
+/**
+ * Atomically removes a completed update/delete op from the queue and updates
+ * the corresponding month cache entry.
+ */
+export async function completeMutationSyncWithCache(
+  userId: string,
+  operationId: string,
+  workspaceId: string,
+  transactionDate: string,
+  transactionId: string,
+  mode: "delete" | "update",
+  saved?: TransactionView,
+): Promise<PendingOp[]> {
+  const oldParts = parseDateParts(transactionDate);
+  const newParts = saved ? parseDateParts(saved.transaction_date) : null;
+  const queueKey = pendingOpsKey(userId);
+  const cacheKeys: string[] = [];
+
+  if (oldParts && workspaceId) {
+    cacheKeys.push(txCacheKey(userId, workspaceId, oldParts[0], oldParts[1]));
+  }
+  if (newParts && workspaceId) {
+    cacheKeys.push(txCacheKey(userId, workspaceId, newParts[0], newParts[1]));
+  }
+
+  return withOrderedLocks([queueKey, ...cacheKeys.sort()], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const nextQueue = currentQueue.filter(
+      (operation) => operation.id !== operationId,
+    );
+    const writes: AtomicWriteEntry[] = [
+      { key: queueKey, value: JSON.stringify(nextQueue) },
+    ];
+
+    if (mode === "delete" && oldParts && workspaceId) {
+      const oldKey = txCacheKey(userId, workspaceId, oldParts[0], oldParts[1]);
+      const currentCache = await readCachedMonthRaw(
+        userId,
+        workspaceId,
+        oldParts[0],
+        oldParts[1],
+      );
+      writes.push({
+        key: oldKey,
+        value: JSON.stringify(
+          dedupeTransactions(
+            currentCache.filter((transaction) => transaction.id !== transactionId),
+          ),
+        ),
+      });
+    } else if (mode === "update" && saved && oldParts && newParts && workspaceId) {
+      const replacement = { ...saved, sync_error_code: undefined };
+      const oldKey = txCacheKey(userId, workspaceId, oldParts[0], oldParts[1]);
+      const newKey = txCacheKey(userId, workspaceId, newParts[0], newParts[1]);
+      if (oldKey === newKey) {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          workspaceId,
+          oldParts[0],
+          oldParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions([
+              ...currentCache.filter(
+                (transaction) =>
+                  transaction.id !== transactionId &&
+                  transaction.id !== replacement.id,
+              ),
+              replacement,
+            ]),
+          ),
+        });
+      } else {
+        const oldCache = await readCachedMonthRaw(
+          userId,
+          workspaceId,
+          oldParts[0],
+          oldParts[1],
+        );
+        const newCache = await readCachedMonthRaw(
+          userId,
+          workspaceId,
+          newParts[0],
+          newParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              oldCache.filter(
+                (transaction) =>
+                  transaction.id !== transactionId &&
+                  transaction.id !== replacement.id,
+              ),
+            ),
+          ),
+        });
+        writes.push({
+          key: newKey,
+          value: JSON.stringify(
+            dedupeTransactions([
+              ...newCache.filter(
+                (transaction) => transaction.id !== replacement.id,
+              ),
+              replacement,
+            ]),
+          ),
+        });
+      }
+    }
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes,
+    });
+    return nextQueue;
+  });
+}
+
+function opCacheMeta(operation: PendingOp): {
+  transactionDate: string;
+  transactionId: string;
+  workspaceId: string;
+} {
+  if (operation.opType === "create") {
+    return {
+      transactionDate: operation.payload.data.transaction_date,
+      transactionId: operation.payload.tempId,
+      workspaceId: operation.payload.data.workspace_id,
+    };
+  }
+  return {
+    transactionDate: operation.payload.transactionDate,
+    transactionId: operation.payload.transactionId,
+    workspaceId: operation.payload.workspaceId,
+  };
+}
+
+/**
+ * Resolves a conflicted op by accepting the server state: removes the op from
+ * the pending queue and replaces/clears the cached month entry atomically.
+ */
+export async function resolveConflictAcceptServerInStore(
+  userId: string,
+  operationId: string,
+): Promise<{ operation: PendingOp | null; operations: PendingOp[] }> {
+  const queueKey = pendingOpsKey(userId);
+  const currentSnapshot = await getPendingOps(userId);
+  const target = currentSnapshot.find((item) => item.id === operationId);
+  if (!target) {
+    return { operation: null, operations: currentSnapshot };
+  }
+
+  const meta = opCacheMeta(target);
+  const serverTx = target.conflictDetail?.serverTransaction ?? null;
+  const oldParts = parseDateParts(meta.transactionDate);
+  const serverParts = serverTx
+    ? parseDateParts(serverTx.transaction_date)
+    : null;
+  const workspaceId = serverTx?.workspace_id || meta.workspaceId;
+
+  const cacheKeys: string[] = [];
+  if (workspaceId && oldParts) {
+    cacheKeys.push(txCacheKey(userId, workspaceId, oldParts[0], oldParts[1]));
+  }
+  if (workspaceId && serverParts) {
+    cacheKeys.push(
+      txCacheKey(userId, workspaceId, serverParts[0], serverParts[1]),
+    );
+  }
+
+  return withOrderedLocks([queueKey, ...cacheKeys.sort()], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const operation = currentQueue.find((item) => item.id === operationId) ?? null;
+    if (!operation) {
+      return { operation: null, operations: currentQueue };
+    }
+
+    const nextQueue = resolveConflictOpAcceptServer(currentQueue, operationId);
+    const writes: AtomicWriteEntry[] = [
+      { key: queueKey, value: JSON.stringify(nextQueue) },
+    ];
+
+    if (workspaceId && oldParts) {
+      const oldKey = txCacheKey(userId, workspaceId, oldParts[0], oldParts[1]);
+      if (serverTx) {
+        const syncedServer: TransactionView = {
+          ...serverTx,
+          sync_error_code: undefined,
+          sync_state: "synced",
+        };
+        const isDeletedOnServer = syncedServer.lifecycle === "deleted";
+        if (serverParts) {
+          const newKey = txCacheKey(
+            userId,
+            workspaceId,
+            serverParts[0],
+            serverParts[1],
+          );
+          if (oldKey === newKey) {
+            const currentCache = await readCachedMonthRaw(
+              userId,
+              workspaceId,
+              oldParts[0],
+              oldParts[1],
+            );
+            const filtered = currentCache.filter(
+              (tx) => tx.id !== meta.transactionId && tx.id !== syncedServer.id,
+            );
+            writes.push({
+              key: oldKey,
+              value: JSON.stringify(
+                dedupeTransactions(
+                  isDeletedOnServer ? filtered : [...filtered, syncedServer],
+                ),
+              ),
+            });
+          } else {
+            const oldCache = await readCachedMonthRaw(
+              userId,
+              workspaceId,
+              oldParts[0],
+              oldParts[1],
+            );
+            const newCache = await readCachedMonthRaw(
+              userId,
+              workspaceId,
+              serverParts[0],
+              serverParts[1],
+            );
+            writes.push({
+              key: oldKey,
+              value: JSON.stringify(
+                dedupeTransactions(
+                  oldCache.filter(
+                    (tx) =>
+                      tx.id !== meta.transactionId && tx.id !== syncedServer.id,
+                  ),
+                ),
+              ),
+            });
+            const filteredNew = newCache.filter(
+              (tx) => tx.id !== syncedServer.id,
+            );
+            writes.push({
+              key: newKey,
+              value: JSON.stringify(
+                dedupeTransactions(
+                  isDeletedOnServer
+                    ? filteredNew
+                    : [...filteredNew, syncedServer],
+                ),
+              ),
+            });
+          }
+        }
+      } else if (operation.opType === "create") {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          workspaceId,
+          oldParts[0],
+          oldParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              currentCache.filter((tx) => tx.id !== meta.transactionId),
+            ),
+          ),
+        });
+      } else {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          workspaceId,
+          oldParts[0],
+          oldParts[1],
+        );
+        writes.push({
+          key: oldKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              currentCache.map((tx) =>
+                tx.id === meta.transactionId
+                  ? {
+                      ...tx,
+                      sync_error_code: undefined,
+                      sync_state: "synced" as const,
+                    }
+                  : tx,
+              ),
+            ),
+          ),
+        });
+      }
+    }
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes,
+    });
+    return { operation, operations: nextQueue };
+  });
+}
+
+/**
+ * Resolves a conflicted op by keeping local changes: re-queues the op with a
+ * fresh idempotency key and updated server revision, and marks cache "queued".
+ */
+export async function resolveConflictKeepLocalInStore(
+  userId: string,
+  operationId: string,
+  options: {
+    newIdempotencyKey: string;
+    now?: number;
+    serverRevision?: number | null;
+  },
+): Promise<{ operation: PendingOp | null; operations: PendingOp[] }> {
+  const queueKey = pendingOpsKey(userId);
+  const currentSnapshot = await getPendingOps(userId);
+  const target = currentSnapshot.find((item) => item.id === operationId);
+  if (!target) {
+    return { operation: null, operations: currentSnapshot };
+  }
+
+  const meta = opCacheMeta(target);
+  const parts = parseDateParts(meta.transactionDate);
+  const cacheKey =
+    meta.workspaceId && parts
+      ? txCacheKey(userId, meta.workspaceId, parts[0], parts[1])
+      : null;
+
+  return withOrderedLocks(
+    cacheKey ? [queueKey, cacheKey] : [queueKey],
+    async () => {
+      await ensureLegacyMigrationUnlocked(userId);
+      const currentQueue = await readPendingOpsUnlocked(userId);
+      const existing =
+        currentQueue.find((item) => item.id === operationId) ?? null;
+      if (!existing) {
+        return { operation: null, operations: currentQueue };
+      }
+
+      const updatedOp = resolveConflictOpKeepLocal(existing, {
+        newIdempotencyKey: options.newIdempotencyKey,
+        now: options.now ?? Date.now(),
+        serverRevision: options.serverRevision,
+      });
+      const nextQueue = currentQueue.map((item) =>
+        item.id === operationId ? updatedOp : item,
+      );
+      const writes: AtomicWriteEntry[] = [
+        { key: queueKey, value: JSON.stringify(nextQueue) },
+      ];
+
+      if (cacheKey && parts && meta.workspaceId) {
+        const currentCache = await readCachedMonthRaw(
+          userId,
+          meta.workspaceId,
+          parts[0],
+          parts[1],
+        );
+        writes.push({
+          key: cacheKey,
+          value: JSON.stringify(
+            dedupeTransactions(
+              currentCache.map((tx) =>
+                tx.id === meta.transactionId
+                  ? {
+                      ...tx,
+                      sync_error_code: undefined,
+                      sync_state: "queued" as const,
+                    }
+                  : tx,
+              ),
+            ),
+          ),
+        });
+      }
+
+      await atomicQueueAndCacheWrite(AsyncStorage, {
+        journalKey: journalKeyForUser(userId),
+        writes,
+      });
+      return { operation: updatedOp, operations: nextQueue };
+    },
   );
 }
 
@@ -651,6 +1301,33 @@ export async function getPendingSummary(userId: string) {
       .length,
     total: operations.length,
   };
+}
+
+export async function getLastSyncedAt(
+  userId: string,
+  workspaceId: string,
+): Promise<number | null> {
+  if (!userId || !workspaceId) return null;
+  try {
+    const raw = await AsyncStorage.getItem(lastSyncedKey(userId, workspaceId));
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setLastSyncedAt(
+  userId: string,
+  workspaceId: string,
+  timestamp: number,
+): Promise<void> {
+  if (!userId || !workspaceId || !Number.isFinite(timestamp)) return;
+  const key = lastSyncedKey(userId, workspaceId);
+  await withKeyLock(key, () =>
+    AsyncStorage.setItem(key, String(Math.round(timestamp))),
+  );
 }
 
 export type CachedTransaction = TransactionRecord &

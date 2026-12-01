@@ -8,7 +8,8 @@ import type {
 } from "@/contracts/backend";
 import { BackendError, toBackendError } from "@/services/backend/errors";
 import {
-  addPendingOp,
+  enqueueCreateWithCache,
+  enqueueMutationWithCache,
   getCachedTransactions,
   getCachedTransactionsByYear,
   patchCachedMonth,
@@ -73,6 +74,24 @@ function operationIdentity(operation: "create" | "delete" | "update") {
   };
 }
 
+export function generateTransactionIdempotencyKey(
+  operation: "create" | "delete" | "update",
+) {
+  return operationIdentity(operation).idempotencyKey;
+}
+
+export async function fetchTransactionRecord(
+  transactionId: string,
+): Promise<TransactionRecord | null> {
+  const { data, error } = await transactionsTable()
+    .select("*")
+    .eq("id", transactionId)
+    .maybeSingle();
+
+  if (error) throw toBackendError(error, "TRANSACTION_READ_FAILED");
+  return data ?? null;
+}
+
 function parseDateParts(date: string): [number, number] {
   const [year, month] = date.split("-").map(Number);
   return [year, month];
@@ -89,13 +108,17 @@ function pendingBase(
 ) {
   const now = Date.now();
   return {
+    conflictDetail: null,
     createdAt: now,
+    dispatchedAt: null,
+    dispatchedPayloadHash: null,
     id: identity.id,
     idempotencyKey: identity.idempotencyKey,
     lastAttemptAt: null,
     lastError: null,
     nextRetryAt: 0,
     retryCount: 0,
+    schemaVersion: 2 as const,
     status: "queued" as const,
     updatedAt: now,
     userId,
@@ -162,25 +185,12 @@ async function createQueuedTransaction(
     sync_state: "queued",
     updated_at: createdAt,
   };
-  const [year, month] = parseDateParts(data.transaction_date);
-
-  await patchCachedMonth(
-    data.user_id,
-    data.workspace_id,
-    year,
-    month,
-    (transactions) => [
-      ...transactions.filter((transaction) => transaction.id !== id),
-      localTransaction,
-    ],
-  );
-
   const operation: PendingCreate = {
     ...pendingBase("create", data.user_id, identity),
     opType: "create",
     payload: { data, source, tempId: id },
   };
-  await addPendingOp(data.user_id, operation);
+  await enqueueCreateWithCache(data.user_id, operation, localTransaction);
   return localTransaction;
 }
 
@@ -266,22 +276,10 @@ export async function deleteTransaction(
         workspaceId,
       },
     };
-    const queue = await addPendingOp(userId, operation);
-    const [year, month] = parseDateParts(transactionDate);
-    await patchCachedMonth(userId, workspaceId, year, month, (transactions) =>
-      id.startsWith("local_") && !queue.some((item) => item.id === operation.id)
-        ? transactions.filter((transaction) => transaction.id !== id)
-        : transactions.map((transaction) =>
-            transaction.id === id
-              ? {
-                  ...transaction,
-                  deleted_at: new Date().toISOString(),
-                  lifecycle: "deleted",
-                  sync_state: "queued",
-                }
-              : transaction,
-          ),
-    );
+    await enqueueMutationWithCache(userId, operation, {
+      transactionDate,
+      workspaceId,
+    });
   };
 
   if (!isOnline) return queueDelete();
@@ -351,7 +349,6 @@ export async function updateTransaction(
         workspaceId,
       },
     };
-    await addPendingOp(userId, operation);
     const updated: Transaction = {
       ...normalized.current,
       ...data,
@@ -359,13 +356,11 @@ export async function updateTransaction(
       sync_state: "queued",
       updated_at: new Date().toISOString(),
     };
-    await replaceCachedTransaction(
-      userId,
-      workspaceId,
-      id,
+    await enqueueMutationWithCache(userId, operation, {
       transactionDate,
-      updated,
-    );
+      updatedTransaction: updated,
+      workspaceId,
+    });
     return updated;
   };
 

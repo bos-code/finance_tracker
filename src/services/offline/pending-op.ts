@@ -1,4 +1,5 @@
 export type {
+  ConflictDetail,
   PendingCreate,
   PendingDelete,
   PendingOp,
