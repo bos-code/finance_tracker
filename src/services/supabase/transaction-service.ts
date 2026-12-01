@@ -6,12 +6,21 @@ import type {
   TransactionUpdate,
   TransactionView,
 } from "@/contracts/backend";
+import {
+  assessPeriodCacheCompleteness,
+  fetchAllTransactionPages,
+  TRANSACTION_PAGE_SIZE,
+  type PeriodCacheCompleteness,
+} from "@/features/transactions/analytics";
 import { BackendError, toBackendError } from "@/services/backend/errors";
 import {
   enqueueCreateWithCache,
   enqueueMutationWithCache,
   getCachedTransactions,
   getCachedTransactionsByYear,
+  hasMonthServerSnapshot,
+  isYearCached,
+  markYearCached,
   patchCachedMonth,
   replaceCachedTransaction,
   setCachedTransactions,
@@ -21,16 +30,21 @@ import type {
   PendingDelete,
   PendingUpdate,
 } from "@/services/offline/pending-op";
+import { multiplyByExchangeRate } from "@/utils/money";
 
 import { supabaseClient } from "./supabase-client";
 
 export type Transaction = TransactionView;
 export type { TransactionInsert, TransactionType, TransactionUpdate };
 export {
+  assessPeriodCacheCompleteness,
   calcCategoryBreakdown,
   calcDailyTotals,
   calcMonthSummary,
+  fetchAllTransactionPages,
   partitionTransactionsForBaseCurrency,
+  partitionTransactionsForReporting,
+  TRANSACTION_PAGE_SIZE,
   transactionsForBaseCurrency,
 } from "@/features/transactions/analytics";
 export type {
@@ -38,6 +52,10 @@ export type {
   CategoryBreakdown,
   DailyTotal,
   MonthSummary,
+  PartitionReportingOptions,
+  PeriodCacheCompleteness,
+  ReportingPartition,
+  ReportingTransactionCandidate,
 } from "@/features/transactions/analytics";
 
 type CreateOptions = {
@@ -174,7 +192,7 @@ async function createQueuedTransaction(
   const id = `local_${identity.id.slice(3)}`;
   const localTransaction: Transaction = {
     ...data,
-    base_amount: Number((data.amount * data.exchange_rate).toFixed(2)),
+    base_amount: multiplyByExchangeRate(data.amount, data.exchange_rate),
     created_at: createdAt,
     deleted_at: null,
     id,
@@ -396,18 +414,108 @@ export async function updateTransaction(
   }
 }
 
-/** Reads a month or year while preserving local work over server snapshots. */
-export async function getTransactionsByMonth(
+export type TransactionsByMonthResult = {
+  cacheCompleteness: PeriodCacheCompleteness;
+  transactions: Transaction[];
+};
+
+export async function listTransactionsPaginated(params: {
+  endDate: string;
+  pageSize?: number;
+  startDate: string;
+  userId: string;
+  workspaceId: string;
+}): Promise<Transaction[]> {
+  const {
+    endDate,
+    pageSize = TRANSACTION_PAGE_SIZE,
+    startDate,
+    userId,
+    workspaceId,
+  } = params;
+
+  const rows = await fetchAllTransactionPages<TransactionRecord>(
+    async (from, to) => {
+      const { data, error } = await transactionsTable()
+        .select("*")
+        .eq("user_id", userId)
+        .eq("workspace_id", workspaceId)
+        .is("deleted_at", null)
+        .neq("lifecycle", "deleted")
+        .gte("transaction_date", startDate)
+        .lte("transaction_date", endDate)
+        .order("transaction_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to);
+
+      if (error) throw toBackendError(error, "TRANSACTION_READ_FAILED");
+      return data ?? [];
+    },
+    pageSize,
+  );
+
+  return rows.map(toSyncedTransaction);
+}
+
+export async function getPeriodCacheCompleteness(
   userId: string,
   workspaceId: string,
   year: number,
   month?: number,
   isOnline = true,
-): Promise<Transaction[]> {
+): Promise<PeriodCacheCompleteness> {
+  if (isOnline) {
+    return assessPeriodCacheCompleteness({
+      cachedTransactions: [],
+      isOnline: true,
+    });
+  }
+
+  if (month != null) {
+    const cached = await getCachedTransactions(userId, workspaceId, year, month);
+    const hasSnapshot =
+      cached !== null
+        ? await hasMonthServerSnapshot(userId, workspaceId, year, month)
+        : false;
+    return assessPeriodCacheCompleteness({
+      cachedTransactions: cached,
+      hasServerSnapshot: hasSnapshot,
+      isOnline: false,
+    });
+  }
+
+  const yearComplete = await isYearCached(userId, workspaceId, year);
+  const cached = yearComplete
+    ? await getCachedTransactionsByYear(userId, workspaceId, year)
+    : null;
+  return assessPeriodCacheCompleteness({
+    cachedTransactions: cached,
+    hasServerSnapshot: yearComplete,
+    isOnline: false,
+  });
+}
+
+/** Reads a month or year with cache completeness metadata. */
+export async function getTransactionsByMonthWithStatus(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month?: number,
+  isOnline = true,
+): Promise<TransactionsByMonthResult> {
   if (!isOnline) {
-    return month
+    const transactions = month
       ? ((await getCachedTransactions(userId, workspaceId, year, month)) ?? [])
-      : getCachedTransactionsByYear(userId, workspaceId, year);
+      : await getCachedTransactionsByYear(userId, workspaceId, year);
+    const cacheCompleteness = await getPeriodCacheCompleteness(
+      userId,
+      workspaceId,
+      year,
+      month,
+      false,
+    );
+    return { cacheCompleteness, transactions };
   }
 
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -417,27 +525,48 @@ export async function getTransactionsByMonth(
     ? `${year}-${pad(month)}-${pad(lastDay)}`
     : `${year}-12-31`;
 
-  const { data, error } = await transactionsTable()
-    .select("*")
-    .eq("user_id", userId)
-    .eq("workspace_id", workspaceId)
-    .neq("lifecycle", "deleted")
-    .gte("transaction_date", start)
-    .lte("transaction_date", end)
-    .order("transaction_date", { ascending: false });
-
-  if (error) {
+  let transactions: Transaction[];
+  try {
+    transactions = await listTransactionsPaginated({
+      endDate: end,
+      startDate: start,
+      userId,
+      workspaceId,
+    });
+  } catch (error) {
     const backendError = toBackendError(error, "TRANSACTION_READ_FAILED");
     if (backendError.code === "NETWORK_UNAVAILABLE") {
-      const cached = month
-        ? await getCachedTransactions(userId, workspaceId, year, month)
-        : await getCachedTransactionsByYear(userId, workspaceId, year);
-      if (cached !== null) return cached;
+      const cacheCompleteness = await getPeriodCacheCompleteness(
+        userId,
+        workspaceId,
+        year,
+        month,
+        false,
+      );
+      if (month != null) {
+        const cached = await getCachedTransactions(
+          userId,
+          workspaceId,
+          year,
+          month,
+        );
+        if (cached !== null) {
+          return { cacheCompleteness, transactions: cached };
+        }
+      } else {
+        const cached = await getCachedTransactionsByYear(
+          userId,
+          workspaceId,
+          year,
+        );
+        if (cached.length > 0 || cacheCompleteness.isCacheComplete) {
+          return { cacheCompleteness, transactions: cached };
+        }
+      }
     }
     throw backendError;
   }
 
-  const transactions = (data ?? []).map(toSyncedTransaction);
   if (month) {
     await setCachedTransactions(
       userId,
@@ -446,37 +575,63 @@ export async function getTransactionsByMonth(
       month,
       transactions,
     );
-    return (
+    const merged =
       (await getCachedTransactions(userId, workspaceId, year, month)) ??
-      transactions
-    );
+      transactions;
+    return {
+      cacheCompleteness: assessPeriodCacheCompleteness({
+        cachedTransactions: merged,
+        hasServerSnapshot: true,
+        isOnline: true,
+      }),
+      transactions: merged,
+    };
   }
 
-  const months = new Set<number>();
-  for (const transaction of transactions) {
-    months.add(parseDateParts(transaction.transaction_date)[1]);
+  const byMonth = new Map<number, Transaction[]>();
+  for (let targetMonth = 1; targetMonth <= 12; targetMonth += 1) {
+    byMonth.set(targetMonth, []);
   }
-  const pending = await getCachedTransactionsByYear(
+  for (const transaction of transactions) {
+    const txMonth = parseDateParts(transaction.transaction_date)[1];
+    const bucket = byMonth.get(txMonth);
+    if (bucket) bucket.push(transaction);
+  }
+  await Promise.all(
+    [...byMonth.entries()].map(([targetMonth, monthRows]) =>
+      setCachedTransactions(userId, workspaceId, year, targetMonth, monthRows),
+    ),
+  );
+  await markYearCached(userId, workspaceId, year);
+  const yearTransactions = await getCachedTransactionsByYear(
     userId,
     workspaceId,
     year,
   );
-  for (const transaction of pending) {
-    if (transaction.sync_state !== "synced") {
-      months.add(parseDateParts(transaction.transaction_date)[1]);
-    }
-  }
-  for (const targetMonth of months) {
-    await setCachedTransactions(
-      userId,
-      workspaceId,
-      year,
-      targetMonth,
-      transactions.filter(
-        (transaction) =>
-          parseDateParts(transaction.transaction_date)[1] === targetMonth,
-      ),
-    );
-  }
-  return getCachedTransactionsByYear(userId, workspaceId, year);
+  return {
+    cacheCompleteness: assessPeriodCacheCompleteness({
+      cachedTransactions: yearTransactions,
+      hasServerSnapshot: true,
+      isOnline: true,
+    }),
+    transactions: yearTransactions,
+  };
+}
+
+/** Reads a month or year while preserving local work over server snapshots. */
+export async function getTransactionsByMonth(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month?: number,
+  isOnline = true,
+): Promise<Transaction[]> {
+  const result = await getTransactionsByMonthWithStatus(
+    userId,
+    workspaceId,
+    year,
+    month,
+    isOnline,
+  );
+  return result.transactions;
 }

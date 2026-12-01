@@ -2,6 +2,7 @@ import type {
   Transaction,
   TransactionInsert,
 } from "@/services/supabase/transaction-service";
+import { multiplyByExchangeRate } from "@/utils/money";
 
 export const PREVIEW_USER = {
   uid: "preview-user",
@@ -48,7 +49,7 @@ function previewTransaction(
   return {
     ...data,
     account_id: data.account_id ?? PREVIEW_ACCOUNT_ID,
-    base_amount: Number((data.amount * exchangeRate).toFixed(2)),
+    base_amount: multiplyByExchangeRate(data.amount, exchangeRate),
     base_currency_code: data.base_currency_code ?? "USD",
     created_at: timestamp,
     currency_code: data.currency_code ?? "USD",

@@ -1,9 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { 
-  getTransactionsByMonth, 
-  createTransaction, 
-  Transaction, 
-  TransactionInsert 
+import {
+  assessPeriodCacheCompleteness,
+  createTransaction,
+  getPeriodCacheCompleteness,
+  getTransactionsByMonth,
+  type PeriodCacheCompleteness,
+  type Transaction,
+  type TransactionInsert,
 } from "@/services/supabase/transaction-service";
 import { useAuth } from "@/hooks/use-auth";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -13,9 +16,30 @@ import {
   createPreviewTransaction,
   getPreviewTransactions,
 } from "@/fixtures/preview-data";
+import { multiplyByExchangeRate } from "@/utils/money";
 
 export const transactionKeys = {
   all: ["transactions"] as const,
+  cacheStatus: (
+    userId: string,
+    workspaceId: string,
+    year: number,
+    month: number | undefined,
+    isOnline: boolean,
+    dataUpdatedAt: number,
+    isError: boolean,
+  ) =>
+    [
+      ...transactionKeys.all,
+      "cache-status",
+      userId,
+      workspaceId,
+      year,
+      month ?? "year",
+      isOnline,
+      dataUpdatedAt,
+      isError,
+    ] as const,
   month: (
     userId: string,
     workspaceId: string,
@@ -31,27 +55,56 @@ export function useTransactions(year: number, month?: number) {
   const { user } = useAuth();
   const { workspace } = useWorkspace();
   const { isOnline } = useOffline();
+  const userId = user?.uid || "";
+  const workspaceId = workspace?.id || "";
 
-  return useQuery({
-    queryKey: transactionKeys.month(
-      user?.uid || "",
-      workspace?.id || "",
-      year,
-      month,
-    ),
+  const query = useQuery({
+    queryKey: transactionKeys.month(userId, workspaceId, year, month),
     queryFn: () =>
       UI_PREVIEW_ENABLED
         ? Promise.resolve(getPreviewTransactions(year, month))
-        : getTransactionsByMonth(
-            user?.uid || "",
-            workspace?.id || "",
-            year,
-            month,
-            isOnline,
-          ),
-    enabled: UI_PREVIEW_ENABLED || (!!user?.uid && !!workspace?.id),
+        : getTransactionsByMonth(userId, workspaceId, year, month, isOnline),
+    enabled: UI_PREVIEW_ENABLED || (!!userId && !!workspaceId),
     staleTime: 1000 * 60 * 5, // 5 minutes
   });
+
+  const effectiveOnline = isOnline && !query.isError;
+  const cacheQuery = useQuery<PeriodCacheCompleteness>({
+    queryKey: transactionKeys.cacheStatus(
+      userId,
+      workspaceId,
+      year,
+      month,
+      isOnline,
+      query.dataUpdatedAt,
+      query.isError,
+    ),
+    queryFn: () =>
+      UI_PREVIEW_ENABLED
+        ? Promise.resolve(
+            assessPeriodCacheCompleteness({
+              cachedTransactions: query.data ?? [],
+              isOnline: true,
+            }),
+          )
+        : getPeriodCacheCompleteness(
+            userId,
+            workspaceId,
+            year,
+            month,
+            effectiveOnline,
+          ),
+    enabled: UI_PREVIEW_ENABLED || (!!userId && !!workspaceId),
+    staleTime: 0,
+  });
+
+  const isCacheComplete = cacheQuery.data?.isCacheComplete ?? true;
+
+  return {
+    ...query,
+    cacheCompleteness: cacheQuery.data,
+    isCacheComplete,
+  };
 }
 
 export function useCreateTransaction() {
@@ -83,7 +136,7 @@ export function useCreateTransaction() {
       const optimisticId = `opt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const optimisticTx: Transaction = {
         ...newTx,
-        base_amount: Number((newTx.amount * newTx.exchange_rate).toFixed(2)),
+        base_amount: multiplyByExchangeRate(newTx.amount, newTx.exchange_rate),
         created_at: timestamp,
         deleted_at: null,
         id: optimisticId,

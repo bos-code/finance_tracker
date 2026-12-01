@@ -27,6 +27,8 @@ import {
 const CACHE_VERSION = "v3";
 const QUEUE_VERSION = "v2";
 const CACHE_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/transactions`;
+const MONTH_FETCHED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/month-fetched`;
+const YEAR_FETCHED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/year-fetched`;
 const QUEUE_PREFIX = `@finance-tracker/offline/${QUEUE_VERSION}/pending`;
 const LAST_SYNCED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/last-synced`;
 const LEGACY_CACHE_PREFIX = "@finance-tracker/offline/v2/transactions";
@@ -43,6 +45,23 @@ function txCacheKey(
   month: number,
 ) {
   return `${CACHE_PREFIX}/${userId}/${workspaceId}/${year}/${month}`;
+}
+
+function monthFetchedKey(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month: number,
+) {
+  return `${MONTH_FETCHED_PREFIX}/${userId}/${workspaceId}/${year}/${month}`;
+}
+
+function yearFetchedKey(
+  userId: string,
+  workspaceId: string,
+  year: number,
+) {
+  return `${YEAR_FETCHED_PREFIX}/${userId}/${workspaceId}/${year}`;
 }
 
 function pendingOpsKey(userId: string) {
@@ -281,7 +300,70 @@ export async function setCachedTransactions(
       month,
       [...merged.values()],
     );
+    await AsyncStorage.setItem(
+      monthFetchedKey(userId, workspaceId, year, month),
+      "1",
+    );
   });
+}
+
+export async function hasMonthServerSnapshot(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month: number,
+): Promise<boolean> {
+  if (!userId || !workspaceId) return false;
+  try {
+    if (
+      (await AsyncStorage.getItem(
+        monthFetchedKey(userId, workspaceId, year, month),
+      )) === "1"
+    ) {
+      return true;
+    }
+    const cached = await getCachedTransactions(userId, workspaceId, year, month);
+    if (cached === null) return false;
+    return (
+      cached.length === 0 ||
+      cached.some((transaction) => transaction.sync_state === "synced")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function markYearCached(
+  userId: string,
+  workspaceId: string,
+  year: number,
+): Promise<void> {
+  if (!userId || !workspaceId) return;
+  await AsyncStorage.setItem(yearFetchedKey(userId, workspaceId, year), "1");
+}
+
+export async function isYearCached(
+  userId: string,
+  workspaceId: string,
+  year: number,
+): Promise<boolean> {
+  if (!userId || !workspaceId) return false;
+  try {
+    if (
+      (await AsyncStorage.getItem(yearFetchedKey(userId, workspaceId, year))) ===
+      "1"
+    ) {
+      return true;
+    }
+    const months = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        hasMonthServerSnapshot(userId, workspaceId, year, index + 1),
+      ),
+    );
+    return months.every(Boolean);
+  } catch {
+    return false;
+  }
 }
 
 export async function getCachedTransactions(

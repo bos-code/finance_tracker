@@ -15,12 +15,16 @@ import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcDailyTotals,
   calcMonthSummary,
-  partitionTransactionsForBaseCurrency,
+  partitionTransactionsForReporting,
   type Transaction,
 } from "@/services/supabase/transaction-service";
 import { useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
-import { formatCompactMoney, formatMoney } from "@/utils/money";
+import {
+  formatCompactMoney,
+  formatMoney,
+  subtractAmountsExact,
+} from "@/utils/money";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useMemo, useState } from "react";
@@ -147,7 +151,9 @@ function CalendarGrid({
       <View style={styles.calendarGrid}>
         {days.map((item) => {
           const totals = dailyTotals[item.dateKey];
-          const net = totals ? totals.revenue - totals.expenditure : 0;
+          const net = totals
+            ? subtractAmountsExact(totals.revenue, totals.expenditure)
+            : 0;
           const isSelected = selectedDay === item.dateKey;
           const isToday = todayKey === item.dateKey;
 
@@ -243,14 +249,20 @@ export function CalendarScreen() {
   const month = currentMonth.getMonth() + 1;
   const {
     data: transactions = [],
+    isCacheComplete,
     isError,
     isLoading,
     isRefetching,
     refetch,
   } = useTransactions(year, month);
 
-  const { excludedCount, included: baseTransactions } = useMemo(
-    () => partitionTransactionsForBaseCurrency(transactions, currency.code),
+  const {
+    confirmed: baseTransactions,
+    excludedCurrencies,
+    excludedCurrencyCount: excludedCount,
+    unsyncedLocalCount,
+  } = useMemo(
+    () => partitionTransactionsForReporting(transactions, currency.code),
     [currency.code, transactions],
   );
   const summary = useMemo(
@@ -414,7 +426,7 @@ export function CalendarScreen() {
         ]}
       />
 
-      {excludedCount > 0 ? (
+      {excludedCount > 0 || unsyncedLocalCount > 0 ? (
         <View accessibilityRole="alert" style={styles.exclusionWarning}>
           <MaterialCommunityIcons
             color={palette.warning}
@@ -422,11 +434,30 @@ export function CalendarScreen() {
             size={15}
           />
           <Text style={styles.exclusionWarningText}>
-            {excludedCount}{" "}
-            {excludedCount === 1
-              ? "entry in another base currency"
-              : "entries in another base currency"}{" "}
-            excluded from {currency.code} totals.
+            {[
+              excludedCount > 0
+                ? `${excludedCount} ${excludedCount === 1 ? "entry" : "entries"} (${excludedCurrencies.join(", ")}) excluded from ${currency.code} confirmed totals.`
+                : null,
+              unsyncedLocalCount > 0
+                ? `${unsyncedLocalCount} unsynced local ${unsyncedLocalCount === 1 ? "entry" : "entries"} excluded until synced.`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </Text>
+        </View>
+      ) : null}
+
+      {!isOnline && !isCacheComplete && transactions.length > 0 ? (
+        <View accessibilityRole="alert" style={styles.exclusionWarning}>
+          <MaterialCommunityIcons
+            color={palette.warning}
+            name="cloud-off-outline"
+            size={15}
+          />
+          <Text style={styles.exclusionWarningText}>
+            Incomplete offline cache · server entries for {monthLabel} have not
+            been fetched yet.
           </Text>
         </View>
       ) : null}
@@ -576,12 +607,17 @@ export function CalendarScreen() {
       loading
       title="Opening your ledger"
     />
-  ) : !isOnline && transactions.length === 0 ? (
+  ) : !isOnline && !isCacheComplete && transactions.length === 0 ? (
     <StatePanel
       actionLabel={isError ? "Retry" : undefined}
       description="Reconnect to load this month from the server, or add an entry offline."
       onAction={isError ? () => void refetch() : undefined}
-      title="Offline · this period isn't cached locally"
+      title="Offline · incomplete cache for this month"
+    />
+  ) : !isOnline && isCacheComplete && transactions.length === 0 ? (
+    <StatePanel
+      description={`No entries were recorded in ${monthLabel}.`}
+      title="Empty cached month"
     />
   ) : isError && transactions.length === 0 ? (
     <StatePanel

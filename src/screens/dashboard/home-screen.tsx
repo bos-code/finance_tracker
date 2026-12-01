@@ -29,13 +29,17 @@ import {
 import type { ReceiptUploadProgress } from "@/services/supabase/attachment-service";
 import {
   calcMonthSummary,
-  transactionsForBaseCurrency,
+  partitionTransactionsForReporting,
 } from "@/services/supabase/transaction-service";
 import { useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
 import { toLocalDateString } from "@/utils/date";
-import { displayCurrencyForCode, formatMoney } from "@/utils/money";
-import { parseAmountInput } from "@/utils/validators";
+import {
+  displayCurrencyForCode,
+  formatMoney,
+  multiplyByExchangeRate,
+} from "@/utils/money";
+import { parseAmountInput, validateExchangeRate } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -190,6 +194,7 @@ export function HomeScreen() {
   );
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [exchangeRateInput, setExchangeRateInput] = useState("");
   const [categoryId, setCategoryId] = useState(expCategories[0]?.id ?? "");
   const [date, setDate] = useState(new Date());
   const [pendingReceipt, setPendingReceipt] =
@@ -204,6 +209,14 @@ export function HomeScreen() {
     message: string;
   }>({ visible: false, type: "success", message: "" });
 
+  const baseCurrencyCode = workspace?.default_currency ?? currency.code;
+  const entryCurrencyCode = activeAccount?.currency_code ?? baseCurrencyCode;
+  const entryCurrency = useMemo(
+    () => displayCurrencyForCode(entryCurrencyCode),
+    [entryCurrencyCode],
+  );
+  const needsManualExchangeRate = entryCurrencyCode !== baseCurrencyCode;
+
   const activeCategories =
     type === "Expenditure" ? expCategories : revCategories;
   const setActiveCategories =
@@ -211,13 +224,13 @@ export function HomeScreen() {
   const selectedCategory = activeCategories.find(
     (category) => category.id === categoryId,
   );
-  const baseTransactions = useMemo(
-    () => transactionsForBaseCurrency(transactions, currency.code),
+  const reporting = useMemo(
+    () => partitionTransactionsForReporting(transactions, currency.code),
     [currency.code, transactions],
   );
   const summary = useMemo(
-    () => calcMonthSummary(baseTransactions),
-    [baseTransactions],
+    () => calcMonthSummary(reporting.confirmed),
+    [reporting.confirmed],
   );
   const recentTransactions = useMemo(
     () =>
@@ -348,6 +361,21 @@ export function HomeScreen() {
       return;
     }
 
+    const rateValidation = validateExchangeRate({
+      baseCurrencyCode: workspace.default_currency,
+      currencyCode: activeAccount.currency_code,
+      exchangeRate: exchangeRateInput,
+    });
+    if (!rateValidation.ok) {
+      setFeedback({
+        visible: true,
+        type: "error",
+        title: "Check exchange rate",
+        message: rateValidation.message,
+      });
+      return;
+    }
+
     try {
       closeDrawer();
       const savedTransaction = await createTx({
@@ -361,7 +389,7 @@ export function HomeScreen() {
         transaction_date: toLocalDateString(date),
         currency_code: activeAccount.currency_code,
         base_currency_code: workspace.default_currency,
-        exchange_rate: 1,
+        exchange_rate: rateValidation.value,
       });
       await refreshPendingCount();
 
@@ -396,6 +424,7 @@ export function HomeScreen() {
       });
       setAmount("");
       setNote("");
+      setExchangeRateInput("");
       setDate(new Date());
       setPendingReceipt(null);
       setReceiptProgress(null);
@@ -424,6 +453,24 @@ export function HomeScreen() {
         : workspaceError === "AUTHENTICATION_REQUIRED"
           ? "Sign in required to load your workspace. Tap to retry."
           : "Could not load your workspace. Tap to retry.";
+
+  const parsedAmountPreview = parseAmountInput(amount);
+  const parsedRatePreview = needsManualExchangeRate
+    ? validateExchangeRate({
+        baseCurrencyCode,
+        currencyCode: entryCurrencyCode,
+        exchangeRate: exchangeRateInput,
+      })
+    : null;
+  const convertedPreview =
+    needsManualExchangeRate &&
+    parsedAmountPreview.ok &&
+    parsedRatePreview?.ok
+      ? multiplyByExchangeRate(
+          parsedAmountPreview.value,
+          parsedRatePreview.value,
+        )
+      : null;
 
   const syncActionable = conflictCount > 0 || failedCount > 0;
   const syncIconColor =
@@ -503,16 +550,16 @@ export function HomeScreen() {
           <View style={styles.hero}>
             <View style={styles.heroRail} />
             <View style={styles.heroTopline}>
-              <Text style={styles.heroLabel}>NET POSITION / {monthLabel}</Text>
+              <Text style={styles.heroLabel}>Net movement / {monthLabel}</Text>
               <Text style={styles.heroCode}>{currency.code}</Text>
             </View>
             <Text
               accessibilityLabel={
                 workspaceUnavailable
                   ? workspaceLoading
-                    ? "Loading net position"
-                    : "Net position unavailable"
-                  : `Net position ${formatMoney(summary.remaining, currency)}`
+                    ? "Loading net movement"
+                    : "Net movement unavailable"
+                  : `Net movement ${formatMoney(summary.remaining, currency)}`
               }
               adjustsFontSizeToFit={!isHighOsScale}
               minimumFontScale={0.55}
@@ -523,7 +570,7 @@ export function HomeScreen() {
                 : formatMoney(summary.remaining, currency)}
             </Text>
             <Text style={styles.balanceCaption}>
-              Income minus outflow for {currency.code}-base entries this month
+              Income minus outflow for confirmed {currency.code}-base entries this month
             </Text>
 
             <View style={styles.metricsList}>
@@ -548,6 +595,29 @@ export function HomeScreen() {
                 tone="expense"
               />
             </View>
+
+            {reporting.excludedCurrencyCount > 0 ||
+            reporting.unsyncedLocalCount > 0 ? (
+              <View accessibilityRole="alert" style={styles.reportingNotice}>
+                <MaterialCommunityIcons
+                  color={palette.warning}
+                  name="alert-circle-outline"
+                  size={15}
+                />
+                <Text style={styles.reportingNoticeText}>
+                  {[
+                    reporting.excludedCurrencyCount > 0
+                      ? `${reporting.excludedCurrencyCount} ${reporting.excludedCurrencyCount === 1 ? "entry" : "entries"} in ${reporting.excludedCurrencies.join(", ")} excluded from ${currency.code} net movement.`
+                      : null,
+                    reporting.unsyncedLocalCount > 0
+                      ? `${reporting.unsyncedLocalCount} unsynced local ${reporting.unsyncedLocalCount === 1 ? "entry" : "entries"} excluded until synced.`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </Text>
+              </View>
+            ) : null}
           </View>
 
           <Pressable
@@ -793,7 +863,7 @@ export function HomeScreen() {
                   activeDrawer === "amount" ? styles.amountFieldActive : null,
                   { opacity: pressed ? 0.72 : 1 },
                 ]}>
-                <Text style={styles.amountCurrency}>{currency.symbol}</Text>
+                <Text style={styles.amountCurrency}>{entryCurrency.symbol}</Text>
                 <Text
                   adjustsFontSizeToFit={!isHighOsScale}
                   minimumFontScale={0.55}
@@ -894,7 +964,7 @@ export function HomeScreen() {
                   onPress={() => void chooseReceipt()}
                   style={({ pressed }) => [
                     styles.detailRow,
-                    styles.detailRowLast,
+                    !needsManualExchangeRate ? styles.detailRowLast : null,
                     { opacity: pressed ? 0.64 : 1 },
                   ]}>
                   {isLargeFontScale ? (
@@ -922,6 +992,29 @@ export function HomeScreen() {
                     size={18}
                   />
                 </Pressable>
+
+                {needsManualExchangeRate ? (
+                  <View style={[styles.detailRow, styles.detailRowLast]}>
+                    <View style={styles.rateCopy}>
+                      <Text style={styles.detailLabel}>FX RATE</Text>
+                      <Text style={styles.rateHint}>
+                        {convertedPreview != null
+                          ? `≈ ${formatMoney(convertedPreview, displayCurrencyForCode(baseCurrencyCode))}`
+                          : `1 ${entryCurrencyCode} in ${baseCurrencyCode}`}
+                      </Text>
+                    </View>
+                    <TextInput
+                      accessibilityLabel={`Exchange rate from ${entryCurrencyCode} to ${baseCurrencyCode}`}
+                      keyboardType="decimal-pad"
+                      onChangeText={setExchangeRateInput}
+                      placeholder="Required"
+                      placeholderTextColor={palette.textQuiet}
+                      selectionColor={palette.text}
+                      style={styles.rateInput}
+                      value={exchangeRateInput}
+                    />
+                  </View>
+                ) : null}
               </View>
 
               {pendingReceipt ? (
@@ -1323,6 +1416,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(10),
     letterSpacing: 1.15,
+    textTransform: "uppercase",
   },
   heroCode: {
     color: palette.textQuiet,
@@ -1391,6 +1485,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   metricValueStacked: {
     textAlign: "left",
+  },
+  reportingNotice: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  reportingNoticeText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
   },
   primaryCta: {
     alignItems: "center",
@@ -1661,6 +1774,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   detailValueStacked: {
     flex: 0,
     textAlign: "left",
+  },
+  rateCopy: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  rateHint: {
+    color: palette.textQuiet,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 14),
+  },
+  rateInput: {
+    color: palette.text,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(13),
+    fontVariant: ["tabular-nums"],
+    minHeight: 40,
+    minWidth: 108,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "right",
   },
   receiptSelection: {
     alignItems: "center",
