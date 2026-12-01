@@ -5,4 +5,6 @@ export { StatsScreen } from "@/screens/dashboard/stats-screen";
 export { DraftFinalizationScreen } from "@/screens/drafts/draft-finalization-screen";
 export { DraftReviewScreen } from "@/screens/drafts/draft-review-screen";
 export { GoalsScreen } from "@/screens/goals/goals-screen";
+export { ReconciliationScreen } from "@/screens/imports/reconciliation-screen";
+export { StatementImportScreen } from "@/screens/imports/statement-import-screen";
 export { ProfileScreen } from "@/screens/profile/profile-screen";

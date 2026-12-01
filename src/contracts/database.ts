@@ -328,6 +328,25 @@ export type Database = {
         >;
         Relationships: [];
       };
+      // Read-only for clients: written exclusively by commit_statement_import RPC.
+      statement_import_commits: {
+        Row: {
+          id: string;
+          import_id: string;
+          workspace_id: string;
+          user_id: string;
+          idempotency_key: string;
+          payload_digest: string;
+          created_count: number;
+          linked_count: number;
+          skipped_count: number;
+          result_snapshot: Json;
+          created_at: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -455,6 +474,22 @@ export type Database = {
       revoke_channel_connection: {
         Args: { p_connection_id: string };
         Returns: BotConnectionContract[];
+      };
+      commit_statement_import: {
+        Args: {
+          p_import_id: string;
+          p_workspace_id: string;
+          p_idempotency_key: string;
+          p_exchange_rate?: number;
+        };
+        Returns: Json;
+      };
+      undo_statement_import: {
+        Args: {
+          p_import_id: string;
+          p_workspace_id?: string | null;
+        };
+        Returns: Json;
       };
     };
     Enums: Record<string, never>;

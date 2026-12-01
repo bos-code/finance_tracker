@@ -9,15 +9,25 @@ import type {
   StatementFileFormat,
   StatementImportContract,
   StatementImportRowContract,
+  StatementRowMatchStatus,
+  StatementRowReviewDecision,
+  TransactionRecord,
   TransactionType,
 } from "@/contracts/backend";
 import {
   buildLearnedCategoryMappings,
+  categorizeStatementRow,
+  commitStatementImportAtomically,
+  generateStatementCommitIdempotencyKey,
   parseAndReconcileStatement,
+  undoStatementImportAtomically,
+  type CommitStatementImportResult,
   type ExistingLedgerTransaction,
   type StatementImportPipelineResult,
   type StatementTemplateInput,
+  type UndoStatementImportResult,
 } from "@/features/imports";
+import { fetchAllTransactionPages } from "@/features/transactions/analytics";
 import { BackendError, toBackendError } from "@/services/backend/errors";
 
 import { supabaseClient } from "./supabase-client";
@@ -440,4 +450,213 @@ export async function stageStatementImport(input: {
     rows: savedRows ?? [],
     statementImport: createdImport,
   };
+}
+
+export async function listStatementImportRowsForAccount(
+  workspaceId: string,
+  accountId: string,
+): Promise<StatementImportRowContract[]> {
+  const { data, error } = await importRowsTable()
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("account_id", accountId)
+    .order("transaction_date", { ascending: false })
+    .order("row_index", { ascending: true });
+
+  if (error) throw toBackendError(error, "TRANSACTION_READ_FAILED");
+  return data ?? [];
+}
+
+export async function listExistingTransactionsForImport(
+  workspaceId: string,
+  accountId?: string,
+): Promise<(TransactionRecord & { fingerprint?: string | null })[]> {
+  const [transactions, links] = await Promise.all([
+    fetchAllTransactionPages<TransactionRecord>(async (from, to) => {
+      let query = supabaseClient
+        .from("transactions")
+        .select("*")
+        .eq("workspace_id", workspaceId)
+        .is("deleted_at", null)
+        .neq("lifecycle", "deleted")
+        .order("transaction_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
+      if (accountId) {
+        query = query.eq("account_id", accountId);
+      }
+
+      const { data, error } = await query;
+      if (error) throw toBackendError(error, "TRANSACTION_READ_FAILED");
+      return data ?? [];
+    }),
+    listReconciliationLinks(workspaceId),
+  ]);
+
+  const fingerprintByTxId = new Map<string, string>();
+  for (const link of links) {
+    if (link.link_status !== "unlinked" && !fingerprintByTxId.has(link.transaction_id)) {
+      fingerprintByTxId.set(link.transaction_id, link.fingerprint);
+    }
+  }
+
+  return transactions.map((tx) => ({
+    ...tx,
+    fingerprint: fingerprintByTxId.get(tx.id) ?? null,
+  }));
+}
+
+export async function updateStatementImportRow(
+  rowId: string,
+  updates: Partial<{
+    amount: number;
+    amount_minor: number;
+    category_id: string;
+    category_source: StatementImportRowContract["category_source"];
+    match_confidence: number;
+    match_status: StatementRowMatchStatus;
+    matched_transaction_id: string | null;
+    narration: string;
+    review_decision: StatementRowReviewDecision;
+    transaction_date: string;
+    type: TransactionType;
+    validation_flags: string[];
+  }>,
+): Promise<StatementImportRowContract> {
+  const { data, error } = await importRowsTable()
+    .update(updates)
+    .eq("id", rowId)
+    .select("*")
+    .single();
+
+  if (error) throw toBackendError(error, "TRANSACTION_WRITE_FAILED");
+  return data;
+}
+
+export async function updateStatementImportRowsBatch(
+  updates: readonly {
+    patch: Partial<{
+      category_id: string;
+      category_source: StatementImportRowContract["category_source"];
+      match_confidence: number;
+      match_status: StatementRowMatchStatus;
+      matched_transaction_id: string | null;
+      narration: string;
+      review_decision: StatementRowReviewDecision;
+      validation_flags: string[];
+    }>;
+    rowId: string;
+  }[],
+): Promise<StatementImportRowContract[]> {
+  if (updates.length === 0) return [];
+  const results = await Promise.all(
+    updates.map((item) => updateStatementImportRow(item.rowId, item.patch)),
+  );
+  return results;
+}
+
+export async function reapplyCategoryRulesToImport(params: {
+  existingTransactions: readonly (ExistingLedgerTransaction & {
+    category_id: string;
+  })[];
+  rows: readonly StatementImportRowContract[];
+  workspaceId: string;
+}): Promise<StatementImportRowContract[]> {
+  const rules = await listCategoryRules(params.workspaceId);
+  const learnedMappings = buildLearnedCategoryMappings(params.existingTransactions);
+
+  const patches = params.rows
+    .filter((row) => !row.committed_transaction_id)
+    .map((row) => {
+      const cat = categorizeStatementRow({
+        learnedMappings,
+        narration: row.narration,
+        normalizedMerchant: row.normalized_merchant,
+        type: row.type,
+        userRules: rules,
+      });
+      return {
+        patch: {
+          category_id: cat.categoryId,
+          category_source: cat.source,
+        },
+        rowId: row.id,
+      };
+    });
+
+  return updateStatementImportRowsBatch(patches);
+}
+
+export async function commitStatementImport(params: {
+  exchangeRate?: number;
+  idempotencyKey?: string;
+  importRecord: StatementImportContract;
+  rows: readonly StatementImportRowContract[];
+  workspaceId: string;
+}): Promise<CommitStatementImportResult> {
+  return commitStatementImportAtomically({
+    balanceCheckStatus: params.importRecord.balance_check_status,
+    exchangeRate: params.exchangeRate,
+    idempotencyKey:
+      params.idempotencyKey ??
+      generateStatementCommitIdempotencyKey(params.importRecord.id),
+    importRecord: params.importRecord,
+    invokeRpc: async (fnName, rpcParams) => {
+      if (fnName === "commit_statement_import") {
+        const res = await supabaseClient.rpc(
+          "commit_statement_import",
+          rpcParams as {
+            p_exchange_rate?: number;
+            p_idempotency_key: string;
+            p_import_id: string;
+            p_workspace_id: string;
+          },
+        );
+        return res;
+      }
+      const res = await supabaseClient.rpc(
+        "undo_statement_import",
+        rpcParams as {
+          p_import_id: string;
+          p_workspace_id?: string | null;
+        },
+      );
+      return res;
+    },
+    rows: params.rows,
+    workspaceId: params.workspaceId,
+  });
+}
+
+export async function undoStatementImport(params: {
+  importId: string;
+  workspaceId: string;
+}): Promise<UndoStatementImportResult> {
+  return undoStatementImportAtomically({
+    importId: params.importId,
+    invokeRpc: async (fnName, rpcParams) => {
+      if (fnName === "undo_statement_import") {
+        const res = await supabaseClient.rpc(
+          "undo_statement_import",
+          rpcParams as {
+            p_import_id: string;
+            p_workspace_id?: string | null;
+          },
+        );
+        return res;
+      }
+      const res = await supabaseClient.rpc(
+        "commit_statement_import",
+        rpcParams as {
+          p_exchange_rate?: number;
+          p_idempotency_key: string;
+          p_import_id: string;
+          p_workspace_id: string;
+        },
+      );
+      return res;
+    },
+    workspaceId: params.workspaceId,
+  });
 }

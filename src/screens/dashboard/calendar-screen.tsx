@@ -40,6 +40,7 @@ import {
 } from "@/utils/money";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
+import { router, type Href } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import {
   Alert,
@@ -53,6 +54,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable } from "@/components/ui/pressable";
+import { ROUTES } from "@/navigation/route-names";
 
 const DAYS_OF_WEEK = ["M", "T", "W", "T", "F", "S", "S"];
 
@@ -715,6 +717,36 @@ export function CalendarScreen() {
             size={14}
           />
           <Text style={styles.compactChipText}>Accounts</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Import bank statement"
+          accessibilityRole="button"
+          onPress={() => router.push(ROUTES.IMPORTS as Href)}
+          style={({ pressed }) => [
+            styles.compactChip,
+            { opacity: pressed ? 0.6 : 1 },
+          ]}>
+          <MaterialCommunityIcons
+            color={palette.textMuted}
+            name="file-upload-outline"
+            size={14}
+          />
+          <Text style={styles.compactChipText}>Import statement</Text>
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Reconcile account statements"
+          accessibilityRole="button"
+          onPress={() => router.push(ROUTES.RECONCILIATION as Href)}
+          style={({ pressed }) => [
+            styles.compactChip,
+            { opacity: pressed ? 0.6 : 1 },
+          ]}>
+          <MaterialCommunityIcons
+            color={palette.textMuted}
+            name="scale-balance"
+            size={14}
+          />
+          <Text style={styles.compactChipText}>Reconcile</Text>
         </Pressable>
       </ScrollView>
 
