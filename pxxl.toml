@@ -1,0 +1,36 @@
+# PXXL Web Service configuration (Dockerfile runtime)
+# Binds 0.0.0.0:$PORT (defaults to 3000 when $PORT is not injected).
+#
+# Required PXXL environment variables (configure in PXXL Dashboard -> Environment):
+#   SUPABASE_URL                 = https://<project-ref>.supabase.co
+#   SUPABASE_SERVICE_ROLE_KEY    = <service-role-key>
+#   SUPABASE_ANON_KEY            = <anon-key>
+#   TELEGRAM_BOT_TOKEN           = <bot-token>
+#   TELEGRAM_WEBHOOK_SECRET      = <webhook-secret>
+#   GEMINI_API_KEY               = <gemini-api-key>
+#   CRON_SECRET_TOKEN            = <random-bearer-secret-for-/jobs/cleanup>
+#
+# Optional PXXL environment variables:
+#   DATABASE_URL                 = postgres://... (enables pg-boss queue + daily cron)
+#   DISABLE_INTERNAL_CRON        = 1 (set when using PXXL Cron Jobs -> POST /jobs/cleanup)
+#   GEMINI_MODEL                 = gemini-2.5-flash
+#   GEMINI_RECEIPT_MODEL         = gemini-2.5-flash
+#
+# Health check:
+#   GET /health -> 200 { "ok": true, "service": "finance-tracker-backend" }
+#
+# Optional PXXL Cron Job (Plus/Pro plans):
+#   Schedule: 0 2 * * *
+#   Target:   POST https://<your-pxxl-service>/jobs/cleanup
+#   Header:   Authorization: Bearer $CRON_SECRET_TOKEN
+
+version = 1
+
+[build]
+dockerfile = "Dockerfile"
+port = 3000
+
+[env]
+NODE_ENV = "production"
+HOST = "0.0.0.0"
+PORT = "3000"
