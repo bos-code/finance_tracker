@@ -8,6 +8,7 @@ import { FinanceField } from "@/components/finance/finance-field";
 import { AppearancePanel } from "@/components/finance/appearance-panel";
 import { FinanceSheet } from "@/components/finance/finance-sheet";
 import { PageHeading } from "@/components/finance/page-heading";
+import { ReminderSettingsSheet } from "@/components/finance/reminder-settings-sheet";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { TelegramConnectionPanel } from "@/components/finance/telegram-connection-panel";
@@ -25,6 +26,7 @@ import { useAppLock } from "@/context/app-lock-context";
 import { useOffline } from "@/context/offline-context";
 import { resolveSignOutPlan } from "@/features/auth/session-guard";
 import { useAuth } from "@/hooks/use-auth";
+import { useReminders } from "@/hooks/use-reminders";
 import { useTelegramConnection } from "@/hooks/use-telegram-connection";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { ROUTES } from "@/navigation/route-names";
@@ -66,6 +68,7 @@ type ProfileSheet =
   | "security"
   | "password"
   | "connections"
+  | "reminders"
   | "privacy"
   | "privacy_policy"
   | "delete_account"
@@ -210,6 +213,7 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
 
   const { connection: telegramStatus } = useTelegramConnection();
   const telegramLinked = Boolean(telegramStatus.data);
+  const reminders = useReminders();
 
   const themeId = useAppearanceStore((state) => state.themeId);
   const currentTheme = THEMES[themeId] ?? THEMES[DEFAULT_THEME_ID];
@@ -651,6 +655,16 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
                     ? "Connected"
                     : "Not linked"
             }
+          />
+          <SettingRow
+            description="Opt-in daily check-ins and goal schedule on this device."
+            icon="bell-outline"
+            label="Reminders"
+            onPress={() => openSheet("reminders")}
+            signal={
+              reminders.preferences.enabled ? palette.income : palette.signalCyan
+            }
+            value={reminders.preferences.enabled ? "Active" : "Off"}
           />
         </SettingsSection>
 
@@ -1192,6 +1206,12 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       <AccountManagerSheet
         onClose={closeSheet}
         visible={activeSheet === "accounts"}
+      />
+
+      <ReminderSettingsSheet
+        onClose={closeSheet}
+        reminders={reminders}
+        visible={activeSheet === "reminders"}
       />
     </Screen>
   );
