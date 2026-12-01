@@ -1,5 +1,10 @@
+import { BACKEND_URL } from "@/config/runtime";
 import type { ApiResult } from "@/contracts/backend";
-import { ACCOUNT_DELETION_CONFIRMATION_TEXT } from "@/features/auth/account-deletion";
+import {
+  ACCOUNT_DELETION_CONFIRMATION_TEXT,
+  invokeBackendDeleteAccount,
+  type DeleteAccountResponse,
+} from "@/features/auth/account-deletion";
 import { changePasswordWithReauth } from "@/features/auth/recovery-links";
 import { BackendError, toBackendError } from "@/services/backend/errors";
 import { supabaseClient } from "./supabase-client";
@@ -137,11 +142,7 @@ export async function supabaseChangePasswordWithReauth({
   });
 }
 
-export type DeleteAccountResponse = {
-  deleted: true;
-  deleted_storage_objects: number;
-  user_id: string;
-};
+export type { DeleteAccountResponse };
 
 async function extractEdgeFunctionFailure(error: unknown): Promise<BackendError> {
   const context =
@@ -221,6 +222,26 @@ export async function supabaseDeleteAccount(
       });
     }
     throw toBackendError(error, "AUTHENTICATION_REQUIRED");
+  }
+
+  if (BACKEND_URL) {
+    const { data: sessionResult, error: sessionError } =
+      await supabaseClient.auth.getSession();
+    const accessToken = sessionResult.session?.access_token;
+    if (sessionError || !accessToken) {
+      throw new BackendError({
+        cause: sessionError,
+        code: "AUTHENTICATION_REQUIRED",
+        message: "Sign in again before deleting your account.",
+      });
+    }
+
+    return invokeBackendDeleteAccount({
+      accessToken,
+      backendUrl: BACKEND_URL,
+      confirmation: ACCOUNT_DELETION_CONFIRMATION_TEXT,
+      password,
+    });
   }
 
   const { data, error } = await supabaseClient.functions.invoke<

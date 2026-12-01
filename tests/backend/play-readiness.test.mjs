@@ -395,3 +395,72 @@ test("forward migration 20261205001400_account_deletion_audit.sql enforces servi
   assert.ok(idxGoals > -1 && idxGoals < idxWorkspaces, "goals must delete before workspaces");
   assert.ok(idxProfiles > idxWorkspaces, "profiles deleted after workspaces");
 });
+
+test("forward migration updates purge_user_account_data to erase statement imports before financial_accounts", async () => {
+  const migration = await readRepoFile(
+    "supabase/migrations/20261209001800_purge_statement_imports_on_delete.sql",
+  );
+  assert.match(migration, /create or replace function public\.purge_user_account_data\(/i);
+  assert.match(migration, /security definer/i);
+  assert.match(migration, /set search_path = ''/i);
+  assert.match(
+    migration,
+    /revoke all on function public\.purge_user_account_data\(uuid\)[\s\S]*from public, anon, authenticated, service_role;/i,
+  );
+  assert.match(
+    migration,
+    /grant execute on function public\.purge_user_account_data\(uuid\)\s+to service_role;/i,
+  );
+
+  const requiredStatements = [
+    /delete from public\.statement_import_commits/i,
+    /delete from public\.reconciliation_links/i,
+    /delete from public\.statement_import_rows/i,
+    /delete from public\.statement_imports/i,
+    /delete from public\.bank_statement_templates/i,
+    /delete from public\.category_rules/i,
+    /delete from public\.workspace_categories/i,
+    /delete from public\.goal_contributions/i,
+    /delete from public\.goals/i,
+    /delete from public\.transaction_attachments/i,
+    /delete from public\.draft_receipts/i,
+    /telegram_held_receipt_photos/i,
+    /delete from public\.transaction_drafts/i,
+    /delete from public\.transaction_mutations/i,
+    /delete from public\.transactions/i,
+    /delete from public\.financial_accounts/i,
+    /delete from public\.ai_usage/i,
+    /ai_assistant_usage/i,
+    /delete from public\.channel_link_codes/i,
+    /delete from public\.channel_connections/i,
+    /delete from public\.workspace_members/i,
+    /delete from public\.workspaces/i,
+    /delete from public\.profiles/i,
+    /insert into public\.account_deletion_audit/i,
+  ];
+  for (const pattern of requiredStatements) {
+    assert.match(migration, pattern);
+  }
+
+  const commitsIdx = migration.search(/delete from public\.statement_import_commits/i);
+  const linksIdx = migration.search(/delete from public\.reconciliation_links/i);
+  const rowsIdx = migration.search(/delete from public\.statement_import_rows/i);
+  const importsIdx = migration.search(/delete from public\.statement_imports/i);
+  const templatesIdx = migration.search(/delete from public\.bank_statement_templates/i);
+  const rulesIdx = migration.search(/delete from public\.category_rules/i);
+  const categoriesIdx = migration.search(/delete from public\.workspace_categories/i);
+  const attachmentsIdx = migration.search(/delete from public\.transaction_attachments/i);
+  const txIdx = migration.search(/delete from public\.transactions/i);
+  const accountsIdx = migration.search(/delete from public\.financial_accounts/i);
+  const workspacesIdx = migration.search(/delete from public\.workspaces/i);
+  const profilesIdx = migration.search(/delete from public\.profiles/i);
+
+  assert.ok(commitsIdx > -1 && commitsIdx < importsIdx, "statement_import_commits before statement_imports");
+  assert.ok(linksIdx > -1 && linksIdx < rowsIdx, "reconciliation_links before statement_import_rows");
+  assert.ok(rowsIdx > -1 && rowsIdx < importsIdx, "statement_import_rows before statement_imports");
+  assert.ok(importsIdx > -1 && importsIdx < accountsIdx, "statement_imports before financial_accounts");
+  assert.ok(templatesIdx > -1 && templatesIdx < accountsIdx, "bank_statement_templates before financial_accounts");
+  assert.ok(rulesIdx > -1 && rulesIdx < workspacesIdx, "category_rules before workspaces");
+  assert.ok(categoriesIdx > -1 && categoriesIdx < workspacesIdx, "workspace_categories before workspaces");
+  assert.ok(attachmentsIdx < txIdx && txIdx < accountsIdx && accountsIdx < workspacesIdx && workspacesIdx < profilesIdx);
+});

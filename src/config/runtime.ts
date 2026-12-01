@@ -11,9 +11,34 @@ export type RuntimeEnvInput = Record<string, string | undefined>;
 
 export type ResolvedRuntimeEnv = {
   appEnvironment: AppEnvironment;
+  backendUrl: string | undefined;
   telegramBotUsername: string | undefined;
   uiPreviewEnabled: boolean;
 };
+
+function resolveBackendUrl(rawUrl: string | undefined): string | undefined {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `Invalid EXPO_PUBLIC_BACKEND_URL: ${trimmed}. Expected an http:// or https:// URL.`,
+    );
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(
+      `Invalid EXPO_PUBLIC_BACKEND_URL: ${trimmed}. Expected an http:// or https:// URL.`,
+    );
+  }
+
+  return trimmed.replace(/\/+$/, "");
+}
 
 function resolveAppEnvironment(env: RuntimeEnvInput): AppEnvironment {
   const configured = env.EXPO_PUBLIC_APP_ENV?.trim();
@@ -52,6 +77,7 @@ export function resolveRuntimeEnv(
 
   return {
     appEnvironment,
+    backendUrl: resolveBackendUrl(env.EXPO_PUBLIC_BACKEND_URL),
     telegramBotUsername: env.EXPO_PUBLIC_TELEGRAM_BOT_USERNAME?.trim() || undefined,
     uiPreviewEnabled,
   };
@@ -60,6 +86,7 @@ export function resolveRuntimeEnv(
 const resolvedRuntime = resolveRuntimeEnv(process.env);
 
 export const APP_ENVIRONMENT = resolvedRuntime.appEnvironment;
+export const BACKEND_URL = resolvedRuntime.backendUrl;
 export const UI_PREVIEW_ENABLED = resolvedRuntime.uiPreviewEnabled;
 
 /** Public bot handle (no "@"); only used to build the t.me deep link. */
