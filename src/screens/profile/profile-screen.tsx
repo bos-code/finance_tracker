@@ -11,6 +11,8 @@ import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { TelegramConnectionPanel } from "@/components/finance/telegram-connection-panel";
 import { useAppLock } from "@/context/app-lock-context";
+import { useOffline } from "@/context/offline-context";
+import { resolveSignOutPlan } from "@/features/auth/session-guard";
 import { useAuth } from "@/hooks/use-auth";
 import { useTelegramConnection } from "@/hooks/use-telegram-connection";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -214,6 +216,7 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
   const { signOut, updateName, user } = useAuth();
+  const { pendingCount } = useOffline();
   const currency = useAppStore((state) => state.currency);
   const {
     activeAccount,
@@ -315,6 +318,43 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   };
 
   const handleLogout = () => {
+    const initialPlan = resolveSignOutPlan({
+      acknowledged: false,
+      pendingCount,
+    });
+
+    const executeSignOut = async () => {
+      const confirmedPlan = resolveSignOutPlan({
+        acknowledged: true,
+        pendingCount,
+      });
+      if (!confirmedPlan.proceed) return;
+      await signOut();
+      router.replace(ROUTES.AUTH as never);
+    };
+
+    if (initialPlan.requireWarning) {
+      const entryLabel = pendingCount === 1 ? "entry" : "entries";
+      const appLockNote = appLockEnabled
+        ? " Your local App Lock credential will also be removed."
+        : "";
+      Alert.alert(
+        "Unsynced entries on device",
+        `You have ${pendingCount} unsynced ${entryLabel} — they will stay queued on this device for your next sign-in.${appLockNote}`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Sign out",
+            style: "destructive",
+            onPress: () => {
+              void executeSignOut();
+            },
+          },
+        ],
+      );
+      return;
+    }
+
     Alert.alert(
       "Log out?",
       appLockEnabled
@@ -325,9 +365,8 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
         {
           text: "Log out",
           style: "destructive",
-          onPress: async () => {
-            await signOut();
-            router.replace(ROUTES.AUTH as never);
+          onPress: () => {
+            void executeSignOut();
           },
         },
       ],
