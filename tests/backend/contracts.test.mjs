@@ -32,6 +32,7 @@ test("transaction lifecycle and source contracts stay explicit", () => {
     "whatsapp",
     "web_dashboard",
     "import",
+    "statement_import",
     "system",
   ]);
   assert.deepEqual(SYNC_STATES, [
@@ -89,6 +90,7 @@ test("transaction source labels map every source and safely fall back", () => {
   assert.equal(formatTransactionSourceLabel("whatsapp"), "WhatsApp");
   assert.equal(formatTransactionSourceLabel("web_dashboard"), "Web");
   assert.equal(formatTransactionSourceLabel("import"), "Import");
+  assert.equal(formatTransactionSourceLabel("statement_import"), "Statement import");
   assert.equal(formatTransactionSourceLabel("system"), "System");
   assert.equal(formatTransactionSourceLabel(null), "Manual");
   assert.equal(formatTransactionSourceLabel("unknown_source"), "Manual");

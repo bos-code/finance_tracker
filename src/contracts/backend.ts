@@ -21,6 +21,7 @@ export const TRANSACTION_SOURCES = [
   "whatsapp",
   "web_dashboard",
   "import",
+  "statement_import",
   "system",
 ] as const;
 
@@ -102,6 +103,7 @@ export const TRANSACTION_SOURCE_LABELS: Record<TransactionSource, string> = {
   whatsapp: "WhatsApp",
   web_dashboard: "Web",
   import: "Import",
+  statement_import: "Statement import",
   system: "System",
 };
 
@@ -503,3 +505,157 @@ export function apiFailure(
     ok: false,
   };
 }
+
+export type StatementFileFormat = "csv" | "xlsx" | "pdf";
+
+export type StatementMimeType =
+  | "text/csv"
+  | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  | "application/pdf";
+
+export type StatementImportStatus =
+  | "uploaded"
+  | "parsing"
+  | "parsed"
+  | "ready_for_review"
+  | "committed"
+  | "partially_committed"
+  | "failed"
+  | "unsupported"
+  | "undone";
+
+export type StatementBalanceCheckStatus =
+  | "verified"
+  | "incomplete"
+  | "failed";
+
+export type StatementOrder = "ascending" | "descending" | "unknown";
+
+export type StatementRowMatchStatus =
+  | "matched"
+  | "probable_match"
+  | "new"
+  | "conflict";
+
+export type StatementRowReviewDecision = "pending" | "approved" | "skipped";
+
+export type StatementColumnMapping = {
+  date?: string | number;
+  valueDate?: string | number;
+  description?: string | number;
+  debit?: string | number;
+  credit?: string | number;
+  amount?: string | number;
+  direction?: string | number;
+  balance?: string | number;
+};
+
+export type BankStatementTemplateContract = {
+  id: EntityId;
+  user_id: EntityId;
+  workspace_id: EntityId;
+  account_id: EntityId | null;
+  bank_name: string;
+  template_name: string;
+  file_format: StatementFileFormat;
+  column_mapping: StatementColumnMapping;
+  date_format: "DMY" | "MDY" | "YMD" | null;
+  delimiter: string | null;
+  sheet_name: string | null;
+  header_row_index: number | null;
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};
+
+export type StatementImportContract = {
+  id: EntityId;
+  user_id: EntityId;
+  workspace_id: EntityId;
+  account_id: EntityId;
+  template_id: EntityId | null;
+  file_name: string;
+  mime_type: StatementMimeType;
+  file_size_bytes: number;
+  file_hash: string;
+  storage_bucket: "statement-imports";
+  storage_path: string | null;
+  source_retained: boolean;
+  status: StatementImportStatus;
+  failure_reason: string | null;
+  balance_check_status: StatementBalanceCheckStatus;
+  balance_check_details: Record<string, unknown>;
+  statement_order: StatementOrder;
+  currency_code: CurrencyCode;
+  total_rows: number;
+  matched_count: number;
+  probable_count: number;
+  new_count: number;
+  conflict_count: number;
+  committed_at: ISODateTimeString | null;
+  undone_at: ISODateTimeString | null;
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};
+
+export type StatementImportRowContract = {
+  id: EntityId;
+  import_id: EntityId;
+  user_id: EntityId;
+  workspace_id: EntityId;
+  account_id: EntityId;
+  row_index: number;
+  transaction_date: ISODateString;
+  value_date: ISODateString | null;
+  type: TransactionType;
+  amount: number;
+  amount_minor: number;
+  currency_code: CurrencyCode;
+  balance: number | null;
+  balance_minor: number | null;
+  raw_description: string;
+  narration: string;
+  normalized_merchant: string;
+  category_id: string;
+  category_source: "user_rule" | "learned" | "keyword" | "fallback";
+  fingerprint: string;
+  occurrence_index: number;
+  match_status: StatementRowMatchStatus;
+  matched_transaction_id: EntityId | null;
+  match_confidence: number;
+  review_decision: StatementRowReviewDecision;
+  committed_transaction_id: EntityId | null;
+  balance_verified: boolean;
+  validation_flags: string[];
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};
+
+export type CategoryRuleMatchType = "contains" | "starts_with" | "exact";
+
+export type CategoryRuleContract = {
+  id: EntityId;
+  user_id: EntityId;
+  workspace_id: EntityId;
+  pattern: string;
+  match_type: CategoryRuleMatchType;
+  transaction_type: TransactionType | null;
+  category_id: string;
+  priority: number;
+  is_active: boolean;
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};
+
+export type ReconciliationLinkContract = {
+  id: EntityId;
+  user_id: EntityId;
+  workspace_id: EntityId;
+  account_id: EntityId;
+  import_id: EntityId;
+  import_row_id: EntityId;
+  transaction_id: EntityId;
+  fingerprint: string;
+  link_status: "matched" | "imported" | "unlinked";
+  created_at: ISODateTimeString;
+  updated_at: ISODateTimeString;
+};

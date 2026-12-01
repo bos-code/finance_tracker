@@ -1,12 +1,17 @@
 import type {
+  BankStatementTemplateContract,
   BotConnectionContract,
   BotProvider,
+  CategoryRuleContract,
   CurrencyContract,
   FinancialAccountContract,
   GoalContributionRecord,
   GoalContributionResult,
   GoalRecord,
   ProfileContract,
+  ReconciliationLinkContract,
+  StatementImportContract,
+  StatementImportRowContract,
   TransactionAttachmentContract,
   TransactionDraftContract,
   TransactionDraftInsert,
@@ -208,6 +213,119 @@ export type Database = {
         Row: BotConnectionContract;
         Insert: never;
         Update: never;
+        Relationships: [];
+      };
+      bank_statement_templates: {
+        Row: BankStatementTemplateContract;
+        Insert: Omit<
+          BankStatementTemplateContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            BankStatementTemplateContract,
+            "id" | "user_id" | "workspace_id" | "created_at" | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      statement_imports: {
+        Row: StatementImportContract;
+        Insert: Omit<
+          StatementImportContract,
+          "id" | "created_at" | "updated_at" | "committed_at" | "undone_at"
+        > & {
+          id?: string;
+          committed_at?: string | null;
+          undone_at?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            StatementImportContract,
+            | "id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "file_hash"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      statement_import_rows: {
+        Row: StatementImportRowContract;
+        Insert: Omit<
+          StatementImportRowContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            StatementImportRowContract,
+            | "id"
+            | "import_id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "fingerprint"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      category_rules: {
+        Row: CategoryRuleContract;
+        Insert: Omit<
+          CategoryRuleContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            CategoryRuleContract,
+            "id" | "user_id" | "workspace_id" | "created_at" | "updated_at"
+          >
+        >;
+        Relationships: [];
+      };
+      reconciliation_links: {
+        Row: ReconciliationLinkContract;
+        Insert: Omit<
+          ReconciliationLinkContract,
+          "id" | "created_at" | "updated_at"
+        > & {
+          id?: string;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Omit<
+            ReconciliationLinkContract,
+            | "id"
+            | "user_id"
+            | "workspace_id"
+            | "account_id"
+            | "import_id"
+            | "import_row_id"
+            | "transaction_id"
+            | "created_at"
+            | "updated_at"
+          >
+        >;
         Relationships: [];
       };
     };
