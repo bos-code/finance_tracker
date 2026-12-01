@@ -1,4 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Directory, Paths } from "expo-file-system";
+import { Platform } from "react-native";
+
+import { isUserScopedStorageKey } from "@/features/auth/account-deletion";
 
 import {
   type BackendErrorCode,
@@ -1507,6 +1511,38 @@ export async function setLastSyncedAt(
   await withKeyLock(key, () =>
     AsyncStorage.setItem(key, String(Math.round(timestamp))),
   );
+}
+
+/**
+ * Purges all device-local AsyncStorage keys and staged receipt files owned by
+ * a deleted account without touching other users' local queues or global UI state.
+ */
+export async function wipeLocalUserData(userId: string): Promise<void> {
+  const trimmedId = userId.trim();
+  if (!trimmedId) return;
+
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const userKeys = allKeys.filter((key) =>
+      isUserScopedStorageKey(key, trimmedId),
+    );
+    if (userKeys.length > 0) {
+      await AsyncStorage.multiRemove(userKeys);
+    }
+  } catch {
+    // Best-effort cleanup after confirmed server deletion.
+  }
+
+  if (Platform.OS !== "web") {
+    try {
+      const stagedDir = new Directory(Paths.document, "staged-receipts");
+      if (stagedDir.exists) {
+        stagedDir.delete();
+      }
+    } catch {
+      // Best-effort file cleanup after confirmed server deletion.
+    }
+  }
 }
 
 export type CachedTransaction = TransactionRecord &
