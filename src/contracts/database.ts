@@ -3,6 +3,8 @@ import type {
   BotProvider,
   CurrencyContract,
   FinancialAccountContract,
+  GoalContributionRecord,
+  GoalContributionResult,
   GoalRecord,
   ProfileContract,
   TransactionAttachmentContract,
@@ -118,6 +120,14 @@ export type Database = {
         Update: Partial<GoalDatabaseInsert>;
         Relationships: [];
       };
+      // Read-only for clients: contributions are inserted exclusively via
+      // the contribute_to_goal RPC.
+      goal_contributions: {
+        Row: GoalContributionRecord;
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       profiles: {
         Row: ProfileContract;
         Insert: ProfileDatabaseInsert;
@@ -197,6 +207,15 @@ export type Database = {
       handle_transaction_write: {
         Args: Record<PropertyKey, never>;
         Returns: unknown;
+      };
+      contribute_to_goal: {
+        Args: {
+          p_goal_id: string;
+          p_amount: number;
+          p_idempotency_key: string;
+          p_workspace_id?: string | null;
+        };
+        Returns: GoalContributionResult;
       };
       confirm_transaction_draft: {
         Args: {

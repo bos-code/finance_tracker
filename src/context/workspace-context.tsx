@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -15,6 +16,7 @@ import type {
   WorkspaceContract,
 } from "@/contracts/backend";
 import { UI_PREVIEW_ENABLED } from "@/config/runtime";
+import { createSessionEpochTracker } from "@/features/auth/session-guard";
 import {
   PREVIEW_ACCOUNT,
   PREVIEW_PROFILE,
@@ -67,62 +69,111 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   );
   const [isLoading, setIsLoading] = useState(!UI_PREVIEW_ENABLED);
   const [errorCode, setErrorCode] = useState<BackendErrorCode | null>(null);
+  const epochTrackerRef = useRef(createSessionEpochTracker(userId));
 
-  const applyBootstrap = useCallback(async (next: FinanceWorkspaceBootstrap) => {
-    setBootstrap(next);
-    const currency = CURRENCY_OPTIONS.find(
-      (option) => option.code === next.workspace.default_currency,
-    );
-    if (currency) await useAppStore.getState().setCurrency(currency);
-  }, []);
+  const scopedBootstrap = useMemo(
+    () =>
+      bootstrap &&
+      userId &&
+      bootstrap.profile.id === userId &&
+      bootstrap.workspace.owner_user_id === userId
+        ? bootstrap
+        : null,
+    [bootstrap, userId],
+  );
+
+  const applyBootstrap = useCallback(
+    async (
+      next: FinanceWorkspaceBootstrap,
+      epoch: number,
+      targetUserId: string,
+    ) => {
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+      if (
+        next.profile.id !== targetUserId ||
+        next.workspace.owner_user_id !== targetUserId
+      ) {
+        return;
+      }
+      setBootstrap(next);
+      const currency = CURRENCY_OPTIONS.find(
+        (option) => option.code === next.workspace.default_currency,
+      );
+      if (currency && epochTrackerRef.current.isActive(epoch, targetUserId)) {
+        await useAppStore.getState().setCurrency(currency);
+      }
+    },
+    [],
+  );
 
   const refresh = useCallback(async () => {
-    if (!userId) {
+    const targetUserId = userId;
+    const epoch = epochTrackerRef.current.advance(targetUserId);
+
+    if (!targetUserId) {
       setBootstrap(null);
       setErrorCode(null);
       setIsLoading(false);
       return;
     }
     if (UI_PREVIEW_ENABLED) {
-      await applyBootstrap(previewBootstrap);
+      await applyBootstrap(previewBootstrap, epoch, targetUserId);
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
       setErrorCode(null);
       setIsLoading(false);
       return;
     }
 
+    setErrorCode(null);
     setIsLoading(true);
     try {
-      const next = await getFinanceWorkspace(userId);
-      await applyBootstrap(next);
-      void setCachedWorkspace(userId, next).catch(() => {
+      const next = await getFinanceWorkspace(targetUserId);
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+      await applyBootstrap(next, epoch, targetUserId);
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+      void setCachedWorkspace(targetUserId, next).catch(() => {
         console.warn("[workspace] Could not refresh the local workspace cache.");
       });
       setErrorCode(null);
     } catch (error) {
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
       const backendError = toBackendError(error);
-      const cached = await getCachedWorkspace(userId);
-      if (cached) await applyBootstrap(cached);
+      const cached = await getCachedWorkspace(targetUserId);
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+      if (cached) await applyBootstrap(cached, epoch, targetUserId);
       else setBootstrap(null);
-      setErrorCode(backendError.code);
+      if (epochTrackerRef.current.isActive(epoch, targetUserId)) {
+        setErrorCode(backendError.code);
+      }
     } finally {
-      setIsLoading(false);
+      if (epochTrackerRef.current.isActive(epoch, targetUserId)) {
+        setIsLoading(false);
+      }
     }
   }, [applyBootstrap, userId]);
 
   useEffect(() => {
     let active = true;
+    const tracker = epochTrackerRef.current;
     void Promise.resolve().then(() => {
       if (active) void refresh();
     });
     return () => {
       active = false;
+      tracker.advance(null);
     };
   }, [refresh]);
 
   const setBaseCurrency = useCallback(
     async (currencyCode: string) => {
-      if (!userId || !bootstrap) {
+      const targetUserId = userId;
+      const currentBootstrap = scopedBootstrap;
+      if (!targetUserId || !currentBootstrap) {
         throw new Error("Your personal workspace is not ready yet.");
+      }
+      const epoch = epochTrackerRef.current.current();
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) {
+        throw new Error("Your personal workspace session changed.");
       }
       const currency = CURRENCY_OPTIONS.find(
         (option) => option.code === currencyCode,
@@ -131,27 +182,31 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
 
       const workspace = UI_PREVIEW_ENABLED
         ? {
-            ...bootstrap.workspace,
+            ...currentBootstrap.workspace,
             currency_detection_source: "manual" as const,
             default_currency: currencyCode,
             updated_at: new Date().toISOString(),
           }
         : await setPersonalWorkspaceCurrency(
-            bootstrap.workspace.id,
+            currentBootstrap.workspace.id,
             currencyCode,
           );
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+
       const next = {
-        ...bootstrap,
-        accounts: bootstrap.accounts.map((account) =>
+        ...currentBootstrap,
+        accounts: currentBootstrap.accounts.map((account) =>
           account.is_default
             ? { ...account, currency_code: currencyCode }
             : account,
         ),
         workspace,
       };
-      await applyBootstrap(next);
+      await applyBootstrap(next, epoch, targetUserId);
+      if (!epochTrackerRef.current.isActive(epoch, targetUserId)) return;
+
       if (!UI_PREVIEW_ENABLED) {
-        void setCachedWorkspace(userId, next).catch(() => {
+        void setCachedWorkspace(targetUserId, next).catch(() => {
           console.warn("[workspace] Could not refresh the local workspace cache.");
         });
         void supabaseUpdateUserSettings({ currency: currency.id }).catch(() => {
@@ -159,32 +214,33 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
         });
       }
     },
-    [applyBootstrap, bootstrap, userId],
+    [applyBootstrap, scopedBootstrap, userId],
   );
 
-  const accounts = bootstrap?.accounts ?? EMPTY_ACCOUNTS;
+  const accounts = scopedBootstrap?.accounts ?? EMPTY_ACCOUNTS;
   const activeAccount =
     accounts.find((account) => account.is_default) ?? accounts[0] ?? null;
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       accounts,
       activeAccount,
-      errorCode,
-      isLoading,
-      profile: bootstrap?.profile ?? null,
+      errorCode: userId ? errorCode : null,
+      isLoading: userId ? isLoading : false,
+      profile: scopedBootstrap?.profile ?? null,
       refresh,
       setBaseCurrency,
-      workspace: bootstrap?.workspace ?? null,
+      workspace: scopedBootstrap?.workspace ?? null,
     }),
     [
       accounts,
       activeAccount,
-      bootstrap?.profile,
-      bootstrap?.workspace,
       errorCode,
       isLoading,
       refresh,
+      scopedBootstrap?.profile,
+      scopedBootstrap?.workspace,
       setBaseCurrency,
+      userId,
     ],
   );
 

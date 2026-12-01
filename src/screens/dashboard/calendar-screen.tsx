@@ -10,6 +10,7 @@ import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { ALL_CATEGORIES } from "@/constants/categories";
 import { useOffline } from "@/context/offline-context";
+import { formatLastSyncedAt } from "@/features/transactions/offline-queue";
 import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcDailyTotals,
@@ -219,7 +220,14 @@ export function CalendarScreen() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
-  const { isOnline } = useOffline();
+  const {
+    conflictCount,
+    failedCount,
+    isOnline,
+    lastSyncedAt,
+    openConflictResolver,
+    pendingCount,
+  } = useOffline();
   const currency = useAppStore((state) => state.currency);
   const [currentMonth, setCurrentMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -485,11 +493,55 @@ export function CalendarScreen() {
         })}
       </View>
 
+      {conflictCount > 0 ? (
+        <View accessibilityRole="alert" style={styles.conflictBanner}>
+          <MaterialCommunityIcons
+            color={palette.expense}
+            name="alert-octagon-outline"
+            size={16}
+          />
+          <Text style={styles.conflictBannerText}>
+            Conflict · {conflictCount}{" "}
+            {conflictCount === 1
+              ? "sync operation needs resolution"
+              : "sync operations need resolution"}
+          </Text>
+          <Pressable
+            accessibilityLabel={
+              conflictCount === 1 ? "Review conflict" : "Resolve conflicts"
+            }
+            accessibilityRole="button"
+            onPress={openConflictResolver}
+            style={({ pressed }) => [
+              styles.conflictButton,
+              { opacity: pressed ? 0.58 : 1 },
+            ]}>
+            <Text style={styles.conflictButtonText}>
+              {conflictCount === 1 ? "Review conflict" : "Resolve conflicts"}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <View style={styles.resultLine}>
         <Text style={styles.resultCount}>
           {filteredTransactions.length} {filteredTransactions.length === 1 ? "ENTRY" : "ENTRIES"}
         </Text>
         <View style={styles.resultRule} />
+        {lastSyncedAt != null || failedCount > 0 || pendingCount > 0 ? (
+          <Text style={styles.resultSyncMeta}>
+            {conflictCount > 0
+              ? `CONFLICT (${conflictCount})`
+              : failedCount > 0
+                ? `SYNC FAILED (${failedCount})`
+                : pendingCount > 0
+                  ? `QUEUED (${pendingCount})`
+                  : ""}
+            {lastSyncedAt != null
+              ? `${conflictCount > 0 || failedCount > 0 || pendingCount > 0 ? " · " : ""}LAST SYNCED ${formatLastSyncedAt(lastSyncedAt).toUpperCase()}`
+              : ""}
+          </Text>
+        ) : null}
         <Text style={styles.resultCode}>{currency.code}</Text>
       </View>
 
@@ -753,10 +805,54 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     letterSpacing: 0.8,
   },
   resultRule: { backgroundColor: palette.line, flex: 1, height: 1 },
+  resultSyncMeta: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+    letterSpacing: 0.4,
+  },
   resultCode: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
+  },
+  conflictBanner: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.expense, 0.08),
+    borderColor: withAlpha(palette.expense, 0.35),
+    borderCurve: "continuous",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 14,
+    paddingLeft: 12,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  conflictBannerText: {
+    color: palette.text,
+    flex: 1,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+    lineHeight: lh(11, 15),
+    minWidth: 0,
+  },
+  conflictButton: {
+    alignItems: "center",
+    borderColor: withAlpha(palette.expense, 0.45),
+    borderCurve: "continuous",
+    borderRadius: 10,
+    borderWidth: 1,
+    justifyContent: "center",
+    minHeight: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  conflictButtonText: {
+    color: palette.expense,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
   },
   refreshBanner: {
     alignItems: "center",

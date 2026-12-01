@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useWorkspace } from "@/hooks/use-workspace";
-import { createGoal, deleteGoal, listGoals, updateGoal } from "@/services/supabase/goal-service";
+import {
+  contributeToGoal,
+  createGoal,
+  deleteGoal,
+  listGoals,
+  updateGoal,
+  type ContributeToGoalInput,
+} from "@/services/supabase/goal-service";
 import type { Goal, GoalInsert, GoalUpdate } from "@/types/domain/goal";
 import { UI_PREVIEW_ENABLED } from "@/config/runtime";
 import {
+  contributePreviewGoal,
   createPreviewGoal,
   deletePreviewGoal,
   listPreviewGoals,
@@ -99,6 +107,31 @@ export function useDeleteGoal() {
       queryClient.invalidateQueries({
         queryKey: goalKeys.list(user.uid, workspace?.id || ""),
       });
+    },
+  });
+}
+
+export function useContributeToGoal() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { workspace } = useWorkspace();
+
+  return useMutation({
+    mutationFn: (input: ContributeToGoalInput) =>
+      UI_PREVIEW_ENABLED
+        ? contributePreviewGoal(input)
+        : contributeToGoal(input),
+    onSuccess: (result) => {
+      if (!user?.uid) return;
+      const queryKey = goalKeys.list(user.uid, workspace?.id || "");
+      queryClient.setQueryData<Goal[]>(queryKey, (current) =>
+        current
+          ? current.map((goal) =>
+              goal.id === result.goal.id ? result.goal : goal,
+            )
+          : current,
+      );
+      queryClient.invalidateQueries({ queryKey });
     },
   });
 }

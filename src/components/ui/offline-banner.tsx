@@ -1,6 +1,5 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
@@ -15,7 +14,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useOffline } from "@/context/offline-context";
-import { ROUTES } from "@/navigation/route-names";
+import { formatLastSyncedAt } from "@/features/transactions/offline-queue";
 
 type BannerState = {
   accessibilityLabel?: string;
@@ -35,6 +34,8 @@ export function OfflineBanner() {
     isOnline,
     isSyncing,
     justSynced,
+    lastSyncedAt,
+    openConflictResolver,
     pendingCount,
     retryFailed,
     syncNow,
@@ -94,11 +95,13 @@ export function OfflineBanner() {
   const state: BannerState = (() => {
     if (conflictCount > 0) {
       return {
-        accessibilityLabel: "Review sync conflicts",
-        action: () => router.push(ROUTES.TABS_CALENDAR as never),
-        actionLabel: "Review",
+        accessibilityLabel:
+          conflictCount === 1 ? "Review conflict" : "Resolve conflicts",
+        action: openConflictResolver,
+        actionLabel:
+          conflictCount === 1 ? "Review conflict" : "Resolve conflicts",
         icon: "alert-octagon-outline",
-        message: `${conflictCount} ${conflictCount === 1 ? "change needs" : "changes need"} review`,
+        message: `${conflictCount} ${conflictCount === 1 ? "sync conflict" : "sync conflicts"}`,
         signal: palette.expense,
       };
     }
@@ -108,7 +111,7 @@ export function OfflineBanner() {
         action: isOnline ? retryFailed : undefined,
         actionLabel: isOnline ? "Retry" : undefined,
         icon: "cloud-alert-outline",
-        message: `${failedCount} ${failedCount === 1 ? "change" : "changes"} could not sync`,
+        message: `Sync failed · ${failedCount} ${failedCount === 1 ? "change" : "changes"}`,
         signal: palette.warning,
       };
     }
@@ -128,7 +131,7 @@ export function OfflineBanner() {
         action: undefined,
         actionLabel: undefined,
         icon: "sync",
-        message: `Synchronizing ${pendingCount} ${pendingCount === 1 ? "change" : "changes"}`,
+        message: `Synchronizing ${pendingCount} ${pendingCount === 1 ? "queued change" : "queued changes"}`,
         signal: palette.signalCyan,
       };
     }
@@ -138,7 +141,7 @@ export function OfflineBanner() {
         action: syncNow,
         actionLabel: "Sync",
         icon: "cloud-clock-outline",
-        message: `${pendingCount} ${pendingCount === 1 ? "change is" : "changes are"} waiting to sync`,
+        message: `Needs sync · ${pendingCount} ${pendingCount === 1 ? "queued change" : "queued changes"}`,
         signal: palette.warning,
       };
     }
@@ -149,11 +152,16 @@ export function OfflineBanner() {
       icon: "wifi-off",
       message:
         pendingCount > 0
-          ? `Offline · ${pendingCount} ${pendingCount === 1 ? "change" : "changes"} secured locally`
+          ? `Offline · ${pendingCount} ${pendingCount === 1 ? "queued change" : "queued changes"}`
           : "Offline · new entries save on this device",
       signal: palette.warning,
     };
   })();
+
+  const lastSyncedLabel =
+    lastSyncedAt != null
+      ? `Last synced ${formatLastSyncedAt(lastSyncedAt)}`
+      : null;
 
   return (
     <Animated.View
@@ -171,7 +179,12 @@ export function OfflineBanner() {
           name={state.icon as never}
           size={18}
         />
-        <Text style={styles.message}>{state.message}</Text>
+        <View style={styles.copy}>
+          <Text style={styles.message}>{state.message}</Text>
+          {lastSyncedLabel ? (
+            <Text style={styles.lastSynced}>{lastSyncedLabel}</Text>
+          ) : null}
+        </View>
         {state.action && state.actionLabel ? (
           <Pressable
             accessibilityLabel={state.accessibilityLabel ?? state.actionLabel}
@@ -193,47 +206,57 @@ export function OfflineBanner() {
 
 const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
-  outer: {
-    overflow: "hidden",
-  },
-  banner: {
-    alignItems: "center",
-    backgroundColor: palette.surfaceRaised,
-    borderBottomColor: palette.lineStrong,
-    borderBottomWidth: 1,
-    flexDirection: "row",
-    gap: 10,
-    paddingBottom: 10,
-    paddingHorizontal: 20,
-  },
-  signalBar: {
-    alignSelf: "stretch",
-    width: 2,
-  },
-  message: {
-    color: palette.text,
-    flex: 1,
-    fontFamily: fonts.bodySemiBold,
-    fontSize: fs(13),
-    lineHeight: lh(13, 18),
-  },
-  actionButton: {
-    alignItems: "center",
-    borderColor: palette.lineStrong,
-    borderCurve: "continuous",
-    borderRadius: 10,
-    borderWidth: 1,
-    flexShrink: 0,
-    justifyContent: "center",
-    minHeight: 44,
-    minWidth: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  actionLabel: {
-    color: palette.text,
-    fontFamily: fonts.bodySemiBold,
-    fontSize: fs(11),
-    letterSpacing: 0.4,
-  },
-});
+    outer: {
+      overflow: "hidden",
+    },
+    banner: {
+      alignItems: "center",
+      backgroundColor: palette.surfaceRaised,
+      borderBottomColor: palette.lineStrong,
+      borderBottomWidth: 1,
+      flexDirection: "row",
+      gap: 10,
+      paddingBottom: 10,
+      paddingHorizontal: 20,
+    },
+    signalBar: {
+      alignSelf: "stretch",
+      width: 2,
+    },
+    copy: {
+      flex: 1,
+      gap: 2,
+      minWidth: 0,
+    },
+    message: {
+      color: palette.text,
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(13),
+      lineHeight: lh(13, 18),
+    },
+    lastSynced: {
+      color: palette.textQuiet,
+      fontFamily: fonts.ledger,
+      fontSize: fs(9),
+      lineHeight: lh(9, 13),
+    },
+    actionButton: {
+      alignItems: "center",
+      borderColor: palette.lineStrong,
+      borderCurve: "continuous",
+      borderRadius: 10,
+      borderWidth: 1,
+      flexShrink: 0,
+      justifyContent: "center",
+      minHeight: 44,
+      minWidth: 48,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    actionLabel: {
+      color: palette.text,
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(11),
+      letterSpacing: 0.4,
+    },
+  });

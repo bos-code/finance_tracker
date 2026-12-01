@@ -14,21 +14,26 @@ import { useOffline } from "@/context/offline-context";
 import { useAuth } from "@/hooks/use-auth";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
+  useContributeToGoal,
   useCreateGoal,
   useDeleteGoal,
   useGoals,
   useUpdateGoal,
 } from "@/hooks/use-goals";
-import { isMissingGoalsTableError } from "@/services/supabase/goal-service";
+import { BackendError } from "@/services/backend/errors";
+import {
+  generateGoalContributionIdempotencyKey,
+  isMissingGoalsTableError,
+} from "@/services/supabase/goal-service";
 import { CURRENCY_OPTIONS, useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
 import type { Goal, GoalStatus, GoalType } from "@/types/domain/goal";
 import { fromLocalDateString, toLocalDateString } from "@/utils/date";
 import { formatMoney, type DisplayCurrency } from "@/utils/money";
-import { MAX_MONETARY_AMOUNT, parseAmountInput } from "@/utils/validators";
+import { parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Modal,
@@ -376,6 +381,9 @@ export function GoalsScreen() {
   const createGoalMutation = useCreateGoal();
   const updateGoalMutation = useUpdateGoal();
   const deleteGoalMutation = useDeleteGoal();
+  const contributeToGoalMutation = useContributeToGoal();
+  const contributionIdempotencyKeyRef = useRef<string>("");
+  const contributionSubmittedRef = useRef(false);
 
   const [filter, setFilter] = useState<GoalFilter>("all");
   const [goalSheetOpen, setGoalSheetOpen] = useState(false);
@@ -439,7 +447,7 @@ export function GoalsScreen() {
 
   const goalSheetBusy =
     createGoalMutation.isPending || updateGoalMutation.isPending;
-  const contributionBusy = updateGoalMutation.isPending;
+  const contributionBusy = contributeToGoalMutation.isPending;
 
   const dismissFeedback = () => {
     setFeedback((current) => ({
@@ -474,6 +482,9 @@ export function GoalsScreen() {
   };
 
   const openContribution = (goal: Goal) => {
+    contributionIdempotencyKeyRef.current =
+      generateGoalContributionIdempotencyKey();
+    contributionSubmittedRef.current = false;
     setSelectedGoal(goal);
     setContributionAmount("");
     setContributionError("");
@@ -481,10 +492,22 @@ export function GoalsScreen() {
   };
 
   const closeContributionSheet = () => {
+    contributionIdempotencyKeyRef.current = "";
+    contributionSubmittedRef.current = false;
     setContributeSheetOpen(false);
     setSelectedGoal(null);
     setContributionAmount("");
     setContributionError("");
+  };
+
+  const handleContributionAmountChange = (nextAmount: string) => {
+    setContributionAmount(nextAmount);
+    if (contributionError) setContributionError("");
+    if (contributionSubmittedRef.current) {
+      contributionIdempotencyKeyRef.current =
+        generateGoalContributionIdempotencyKey();
+      contributionSubmittedRef.current = false;
+    }
   };
 
   const showErrorFeedback = (title: string, message: string) => {
@@ -595,42 +618,37 @@ export function GoalsScreen() {
       return;
     }
     const amount = parsedContribution.value;
-
-    const updatedSavedAmount =
-      Math.round((selectedGoal.saved_amount + amount) * 100) / 100;
-    if (updatedSavedAmount > MAX_MONETARY_AMOUNT) {
-      setContributionError("Total saved amount exceeds the maximum supported value.");
-      return;
-    }
-    const nextStatus: GoalStatus =
-      updatedSavedAmount >= selectedGoal.target_amount
-        ? "completed"
-        : "active";
+    const idempotencyKey =
+      contributionIdempotencyKeyRef.current ||
+      generateGoalContributionIdempotencyKey();
+    contributionIdempotencyKeyRef.current = idempotencyKey;
+    contributionSubmittedRef.current = true;
 
     try {
       setContributionError("");
-      await updateGoalMutation.mutateAsync({
-        id: selectedGoal.id,
-        payload: {
-          saved_amount: updatedSavedAmount,
-          status: nextStatus,
-          completed_at:
-            nextStatus === "completed"
-              ? selectedGoal.completed_at ?? new Date().toISOString()
-              : null,
-        },
+      const result = await contributeToGoalMutation.mutateAsync({
+        goalId: selectedGoal.id,
+        amount,
+        idempotencyKey,
+        workspaceId: workspace?.id ?? selectedGoal.workspace_id,
       });
+      const updatedGoal = result.goal;
       closeContributionSheet();
       setFeedback({
         visible: true,
         type: "success",
-        title: nextStatus === "completed" ? "Goal funded" : "Funds added",
+        title: updatedGoal.status === "completed" ? "Goal funded" : "Funds added",
         message:
-          nextStatus === "completed"
-            ? `${selectedGoal.title} has reached its target.`
-            : `${formatGoalAmount(amount, selectedGoal.currency_code)} added to ${selectedGoal.title}.`,
+          updatedGoal.status === "completed"
+            ? `${updatedGoal.title} has reached its target.`
+            : `${formatGoalAmount(amount, updatedGoal.currency_code)} added to ${updatedGoal.title}.`,
       });
     } catch (saveError) {
+      if (saveError instanceof BackendError && saveError.code === "CONFLICT") {
+        contributionIdempotencyKeyRef.current =
+          generateGoalContributionIdempotencyKey();
+        contributionSubmittedRef.current = false;
+      }
       setContributionError(
         saveError instanceof Error
           ? saveError.message
@@ -1082,7 +1100,7 @@ export function GoalsScreen() {
                   <Pressable
                     accessibilityRole="button"
                     key={amount}
-                    onPress={() => setContributionAmount(String(amount))}
+                    onPress={() => handleContributionAmountChange(String(amount))}
                     style={styles.quickAmount}>
                     <Text style={styles.quickAmountText}>
                       {formatGoalAmount(amount, selectedGoal.currency_code)}
@@ -1096,7 +1114,7 @@ export function GoalsScreen() {
               error={contributionError || undefined}
               keyboardType="decimal-pad"
               label="Contribution"
-              onChangeText={setContributionAmount}
+              onChangeText={handleContributionAmountChange}
               placeholder="0.00"
               value={contributionAmount}
             />
