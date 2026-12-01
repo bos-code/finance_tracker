@@ -198,6 +198,25 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: unknown;
       };
+      confirm_transaction_draft: {
+        Args: {
+          p_draft_id: string;
+          p_account_id: string;
+          p_type: TransactionRecord["type"];
+          p_amount: number;
+          p_note: string;
+          p_category_id: string;
+          p_transaction_date: string;
+          p_currency_code: string;
+          p_base_currency_code: string;
+          p_exchange_rate?: number;
+          p_workspace_id?: string | null;
+        };
+        Returns: {
+          draft: TransactionDraftContract;
+          transaction: TransactionRecord;
+        };
+      };
       mutate_transaction: {
         Args: {
           p_operation: "create" | "update" | "delete";

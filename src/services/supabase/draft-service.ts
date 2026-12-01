@@ -15,6 +15,11 @@ import { type ParseTransactionContext } from "@/features/drafts/transaction-pars
 import { BackendError, toBackendError } from "@/services/backend/errors";
 
 import { supabaseClient } from "./supabase-client";
+import {
+  confirmTransactionDraftAtomically,
+  type AtomicDraftConfirmationResult,
+} from "@/features/drafts/draft-confirmation";
+import type { FinalizeDraftContext } from "@/features/drafts/draft-finalization";
 
 export {
   DEFAULT_DRAFT_TTL_DAYS,
@@ -322,4 +327,33 @@ export async function deleteTransactionDraft(draft: TransactionDraftContract) {
     .eq("workspace_id", draft.workspace_id)
     .eq("owner_user_id", draft.owner_user_id);
   if (error) throw toBackendError(error, "DRAFT_WRITE_FAILED");
+}
+
+
+export async function finalizeTransactionDraft(
+  draft: TransactionDraftContract,
+  context: FinalizeDraftContext,
+): Promise<AtomicDraftConfirmationResult> {
+  const { data: userData, error: userError } = await supabaseClient.auth.getUser();
+  if (userError || !userData.user) {
+    throw new BackendError({
+      cause: userError,
+      code: "AUTHENTICATION_REQUIRED",
+    });
+  }
+
+  return confirmTransactionDraftAtomically({
+    context: {
+      ...context,
+      ownerUserId: userData.user.id,
+    },
+    draft,
+    invokeRpc: async (_fnName, params) => {
+      const { data, error } = await supabaseClient.rpc(
+        "confirm_transaction_draft",
+        params,
+      );
+      return { data, error };
+    },
+  });
 }

@@ -4,7 +4,6 @@ import type { TransactionDraftContract } from "@/contracts/backend";
 import { UI_PREVIEW_ENABLED } from "@/config/runtime";
 import { useOffline } from "@/context/offline-context";
 import {
-  draftTransactionIdempotencyKey,
   transactionInsertFromDraft,
 } from "@/features/drafts/draft-finalization";
 import { createPreviewTransaction } from "@/fixtures/preview-data";
@@ -12,8 +11,7 @@ import { confirmPreviewTransactionDraft } from "@/fixtures/preview-drafts";
 import { transactionDraftKeys } from "@/hooks/use-transaction-drafts";
 import { transactionKeys } from "@/hooks/use-transactions";
 import { BackendError } from "@/services/backend/errors";
-import { confirmTransactionDraft } from "@/services/supabase/draft-service";
-import { createTransaction } from "@/services/supabase/transaction-service";
+import { finalizeTransactionDraft } from "@/services/supabase/draft-service";
 
 export type FinalizeTransactionDraftInput = {
   accountId: string;
@@ -39,28 +37,28 @@ export function useFinalizeTransactionDraft() {
         });
       }
 
-      const transactionInsert = transactionInsertFromDraft(input.draft, {
+      const finalizeContext = {
         accountId: input.accountId,
         baseCurrencyCode: input.baseCurrencyCode,
         exchangeRate: input.exchangeRate,
         ownerUserId: input.ownerUserId,
         workspaceId: input.workspaceId,
-      });
+      };
 
-      const transaction = UI_PREVIEW_ENABLED
-        ? await createPreviewTransaction(transactionInsert)
-        : await createTransaction(transactionInsert, {
-            idempotencyKey: draftTransactionIdempotencyKey(input.draft.id),
-            isOnline: true,
-            queueOnNetworkFailure: false,
-            source: input.draft.source,
-          });
+      if (UI_PREVIEW_ENABLED) {
+        const transactionInsert = transactionInsertFromDraft(
+          input.draft,
+          finalizeContext,
+        );
+        const transaction = await createPreviewTransaction(transactionInsert);
+        const draft = await confirmPreviewTransactionDraft(
+          input.draft,
+          transaction.id,
+        );
+        return { draft, transaction };
+      }
 
-      const draft = UI_PREVIEW_ENABLED
-        ? await confirmPreviewTransactionDraft(input.draft, transaction.id)
-        : await confirmTransactionDraft(input.draft, transaction.id);
-
-      return { draft, transaction };
+      return finalizeTransactionDraft(input.draft, finalizeContext);
     },
     onSuccess: async ({ transaction }, input) => {
       const [year, month] = transaction.transaction_date.split("-").map(Number);
