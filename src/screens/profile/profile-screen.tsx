@@ -225,7 +225,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   } = useWorkspace();
   const {
     biometricLabel,
-    disableLock,
     enabled: appLockEnabled,
     useBiometrics,
   } = useAppLock();
@@ -327,7 +326,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
           text: "Log out",
           style: "destructive",
           onPress: async () => {
-            if (appLockEnabled) await disableLock();
             await signOut();
             router.replace(ROUTES.AUTH as never);
           },

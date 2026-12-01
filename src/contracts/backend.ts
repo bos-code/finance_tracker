@@ -65,6 +65,37 @@ export type TransactionLifecycle =
   (typeof TRANSACTION_LIFECYCLE_STATES)[number];
 export type TransactionSource = (typeof TRANSACTION_SOURCES)[number];
 
+const TRANSACTION_SOURCE_SET = new Set<string>(TRANSACTION_SOURCES);
+const TRANSACTION_LIFECYCLE_SET = new Set<string>(TRANSACTION_LIFECYCLE_STATES);
+
+export function isTransactionSource(
+  source: unknown,
+): source is TransactionSource {
+  return typeof source === "string" && TRANSACTION_SOURCE_SET.has(source);
+}
+
+/** Normalizes cached or persisted transaction sources using canonical contract values. */
+export function normalizeTransactionSource(
+  source: unknown,
+): TransactionSource {
+  return isTransactionSource(source) ? source : "mobile_app";
+}
+
+export function isTransactionLifecycle(
+  lifecycle: unknown,
+): lifecycle is TransactionLifecycle {
+  return (
+    typeof lifecycle === "string" && TRANSACTION_LIFECYCLE_SET.has(lifecycle)
+  );
+}
+
+/** Normalizes cached transaction lifecycle states using canonical contract values. */
+export function normalizeTransactionLifecycle(
+  lifecycle: unknown,
+): TransactionLifecycle {
+  return isTransactionLifecycle(lifecycle) ? lifecycle : "confirmed";
+}
+
 export const TRANSACTION_SOURCE_LABELS: Record<TransactionSource, string> = {
   mobile_app: "Manual",
   telegram: "Telegram",
@@ -76,11 +107,10 @@ export const TRANSACTION_SOURCE_LABELS: Record<TransactionSource, string> = {
 
 /** Maps persisted transaction and draft sources to user-facing labels. */
 export function formatTransactionSourceLabel(source?: string | null): string {
-  if (!source) return TRANSACTION_SOURCE_LABELS.mobile_app;
-  if (Object.prototype.hasOwnProperty.call(TRANSACTION_SOURCE_LABELS, source)) {
-    return TRANSACTION_SOURCE_LABELS[source as TransactionSource];
+  if (!source || !isTransactionSource(source)) {
+    return TRANSACTION_SOURCE_LABELS.mobile_app;
   }
-  return TRANSACTION_SOURCE_LABELS.mobile_app;
+  return TRANSACTION_SOURCE_LABELS[source];
 }
 export type SyncState = (typeof SYNC_STATES)[number];
 export type BackendErrorCode = (typeof BACKEND_ERROR_CODES)[number];

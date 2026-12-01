@@ -9,7 +9,7 @@ import { SignalThreads } from "@/components/visuals/signal-threads";
 export function AppLockGate({ children }: { children: React.ReactNode }) {
   const { palette } = useTheme();
   const { user } = useAuth();
-  const { enabled, isReady, locked } = useAppLock();
+  const { enabled, failClosedReason, isReady, locked } = useAppLock();
 
   if (user && !isReady) {
     return (
@@ -26,7 +26,7 @@ export function AppLockGate({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (user && enabled && locked) {
+  if (user && (failClosedReason !== null || (enabled && locked))) {
     return <AppLockScreen />;
   }
 
