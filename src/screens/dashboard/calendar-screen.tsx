@@ -9,6 +9,7 @@ import { SummaryRail } from "@/components/finance/summary-rail";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { ALL_CATEGORIES } from "@/constants/categories";
+import { useOffline } from "@/context/offline-context";
 import { useTransactions } from "@/hooks/use-transactions";
 import {
   calcDailyTotals,
@@ -31,6 +32,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Pressable } from "@/components/ui/pressable";
 
 const DAYS_OF_WEEK = ["M", "T", "W", "T", "F", "S", "S"];
@@ -131,7 +133,10 @@ function CalendarGrid({
 
   return (
     <View style={styles.calendarPanel}>
-      <View style={styles.weekdays}>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.weekdays}>
         {DAYS_OF_WEEK.map((label, index) => (
           <Text key={`${label}-${index}`} style={styles.weekday}>
             {label}
@@ -150,6 +155,7 @@ function CalendarGrid({
               accessibilityLabel={`${dateFromKey(item.dateKey).toLocaleDateString("en-US", {
                 day: "numeric",
                 month: "long",
+                weekday: "long",
               })}${totals ? `, net ${formatMoney(net, currency)}` : ", no entries"}`}
               accessibilityRole="button"
               accessibilityState={{
@@ -172,6 +178,7 @@ function CalendarGrid({
                 <Text
                   style={[
                     styles.dayNumber,
+                    isSelected && !isToday ? styles.selectedNumber : null,
                     isToday ? styles.todayNumber : null,
                   ]}>
                   {item.day}
@@ -188,7 +195,12 @@ function CalendarGrid({
                       },
                     ]}
                   />
-                  <Text numberOfLines={1} style={styles.dayTotal}>
+                  <Text
+                    adjustsFontSizeToFit
+                    maxFontSizeMultiplier={1.35}
+                    minimumFontScale={0.65}
+                    numberOfLines={1}
+                    style={styles.dayTotal}>
                     {formatCompactMoney(Math.abs(net), currency)}
                   </Text>
                 </View>
@@ -206,6 +218,8 @@ function CalendarGrid({
 export function CalendarScreen() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const insets = useSafeAreaInsets();
+  const { isOnline } = useOffline();
   const currency = useAppStore((state) => state.currency);
   const [currentMonth, setCurrentMonth] = useState(
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -329,6 +343,31 @@ export function CalendarScreen() {
     void Haptics.selectionAsync();
   }, []);
 
+  const keyExtractor = useCallback((item: Transaction) => item.id, []);
+
+  const renderItem = useCallback(
+    ({ item }: { item: Transaction }) => (
+      <LedgerEntryRow
+        currency={currency}
+        onPress={() => setSelectedTransaction(item)}
+        transaction={item}
+      />
+    ),
+    [currency],
+  );
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: LedgerSection }) => (
+      <View style={styles.sectionHeader}>
+        <Text style={styles.sectionDate}>{section.title}</Text>
+        <Text style={styles.sectionCount}>
+          {section.data.length.toString().padStart(2, "0")}
+        </Text>
+      </View>
+    ),
+    [styles],
+  );
+
   const header = (
     <View style={styles.headerContent}>
       <PageHeading
@@ -395,7 +434,7 @@ export function CalendarScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           onChangeText={setSearch}
-          placeholder="Search note, category, or amount"
+          placeholder="Search note, category, amount"
           placeholderTextColor={palette.textQuiet}
           returnKeyType="search"
           style={styles.searchInput}
@@ -407,7 +446,10 @@ export function CalendarScreen() {
             accessibilityRole="button"
             hitSlop={8}
             onPress={() => setSearch("")}
-            style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}>
+            style={({ pressed }) => [
+              styles.searchClear,
+              { opacity: pressed ? 0.5 : 1 },
+            ]}>
             <MaterialCommunityIcons
               color={palette.textMuted}
               name="close"
@@ -417,10 +459,7 @@ export function CalendarScreen() {
         ) : null}
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.filters}
-        horizontal
-        showsHorizontalScrollIndicator={false}>
+      <View style={styles.filters}>
         {FILTER_OPTIONS.map((option) => {
           const selected = filter === option.value;
           return (
@@ -444,7 +483,7 @@ export function CalendarScreen() {
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
 
       <View style={styles.resultLine}>
         <Text style={styles.resultCount}>
@@ -453,6 +492,29 @@ export function CalendarScreen() {
         <View style={styles.resultRule} />
         <Text style={styles.resultCode}>{currency.code}</Text>
       </View>
+
+      {isError && transactions.length > 0 ? (
+        <View accessibilityRole="alert" style={styles.refreshBanner}>
+          <MaterialCommunityIcons
+            color={palette.expense}
+            name="alert-circle-outline"
+            size={16}
+          />
+          <Text style={styles.refreshBannerText}>
+            Could not refresh this period. Showing cached entries.
+          </Text>
+          <Pressable
+            accessibilityLabel="Retry loading ledger"
+            accessibilityRole="button"
+            onPress={() => void refetch()}
+            style={({ pressed }) => [
+              styles.refreshRetry,
+              { opacity: pressed ? 0.58 : 1 },
+            ]}>
+            <Text style={styles.refreshRetryText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -462,7 +524,14 @@ export function CalendarScreen() {
       loading
       title="Opening your ledger"
     />
-  ) : isError ? (
+  ) : !isOnline && transactions.length === 0 ? (
+    <StatePanel
+      actionLabel={isError ? "Retry" : undefined}
+      description="Reconnect to load this month from the server, or add an entry offline."
+      onAction={isError ? () => void refetch() : undefined}
+      title="Offline · this period isn't cached locally"
+    />
+  ) : isError && transactions.length === 0 ? (
     <StatePanel
       actionLabel="Retry"
       description="Your saved data is untouched. Try reading this period again."
@@ -480,14 +549,20 @@ export function CalendarScreen() {
     />
   );
 
+  const listContentContainerStyle = [
+    styles.listContent,
+    { paddingBottom: 116 + insets.bottom },
+  ];
+
   return (
     <>
       <Screen backgroundColor={palette.canvas} className="px-0">
         <SignalThreads intensity="quiet" />
         {mode === "list" ? (
           <SectionList
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={listContentContainerStyle}
             contentInsetAdjustmentBehavior="automatic"
+            keyExtractor={keyExtractor}
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={
@@ -502,28 +577,15 @@ export function CalendarScreen() {
                 tintColor={palette.textMuted}
               />
             }
-            renderItem={({ item }) => (
-              <LedgerEntryRow
-                currency={currency}
-                onPress={() => setSelectedTransaction(item)}
-                transaction={item}
-              />
-            )}
-            renderSectionHeader={({ section }) => (
-              <View style={styles.sectionHeader}>
-                <Text style={styles.sectionDate}>{section.title}</Text>
-                <Text style={styles.sectionCount}>
-                  {section.data.length.toString().padStart(2, "0")}
-                </Text>
-              </View>
-            )}
+            renderItem={renderItem}
+            renderSectionHeader={renderSectionHeader}
             sections={sections}
             showsVerticalScrollIndicator={false}
             stickySectionHeadersEnabled={false}
           />
         ) : (
           <ScrollView
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={listContentContainerStyle}
             contentInsetAdjustmentBehavior="automatic"
             keyboardDismissMode="on-drag"
             refreshControl={
@@ -536,7 +598,7 @@ export function CalendarScreen() {
             }
             showsVerticalScrollIndicator={false}>
             {header}
-            {isLoading || isError ? (
+            {isLoading || (transactions.length === 0 && (isError || !isOnline)) ? (
               <View style={styles.stateWrap}>{stateContent}</View>
             ) : (
               <>
@@ -563,15 +625,19 @@ export function CalendarScreen() {
 
                 <View style={styles.selectedLedger}>
                   {selectedDay == null ? (
-                    <StatePanel
-                      description="Select a date to isolate its income and outflow."
-                      title="Choose a day"
-                    />
+                    <View style={styles.selectedStateWrap}>
+                      <StatePanel
+                        description="Select a date to isolate its income and outflow."
+                        title="Choose a day"
+                      />
+                    </View>
                   ) : selectedDayTransactions.length === 0 ? (
-                    <StatePanel
-                      description="There are no matching entries for this date."
-                      title="Quiet day"
-                    />
+                    <View style={styles.selectedStateWrap}>
+                      <StatePanel
+                        description="There are no matching entries for this date."
+                        title="Quiet day"
+                      />
+                    </View>
                   ) : (
                     selectedDayTransactions.map((transaction) => (
                       <LedgerEntryRow
@@ -621,7 +687,6 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   listContent: {
     alignSelf: "center",
     maxWidth: 720,
-    paddingBottom: 150,
     width: "100%",
   },
   headerContent: { paddingHorizontal: 20 },
@@ -639,9 +704,21 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.body,
     fontSize: fs(13),
     minHeight: 48,
+    minWidth: 0,
     paddingVertical: 0,
   },
-  filters: { gap: 8, paddingVertical: 14 },
+  searchClear: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+  },
+  filters: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingVertical: 14,
+  },
   filter: {
     alignItems: "center",
     borderColor: palette.line,
@@ -649,8 +726,9 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderRadius: 999,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 38,
+    minHeight: 48,
     paddingHorizontal: 16,
+    paddingVertical: 8,
   },
   filterSelected: {
     backgroundColor: palette.text,
@@ -658,9 +736,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   filterText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
-    fontWeight: "700",
   },
   filterTextSelected: { color: palette.onPrimary },
   resultLine: {
@@ -681,6 +758,39 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(8),
   },
+  refreshBanner: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.expense, 0.06),
+    borderColor: withAlpha(palette.expense, 0.3),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 14,
+    paddingLeft: 12,
+    paddingRight: 4,
+    paddingVertical: 4,
+  },
+  refreshBannerText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    lineHeight: lh(11, 15),
+    minWidth: 0,
+  },
+  refreshRetry: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+    paddingHorizontal: 12,
+  },
+  refreshRetryText: {
+    color: palette.action,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
+  },
   sectionHeader: {
     alignItems: "center",
     backgroundColor: palette.canvas,
@@ -691,25 +801,30 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     justifyContent: "space-between",
     marginHorizontal: 20,
     minHeight: 46,
+    paddingVertical: 10,
   },
   sectionDate: {
     color: palette.textMuted,
+    flex: 1,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
     letterSpacing: 0.55,
+    marginRight: 12,
     textTransform: "uppercase",
   },
   sectionCount: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
+    fontVariant: ["tabular-nums"],
   },
   stateWrap: { paddingHorizontal: 20, paddingTop: 10 },
   calendarPanel: {
     borderBottomColor: palette.line,
     borderTopColor: palette.line,
     borderTopWidth: 1,
-    marginHorizontal: 20,
+    marginHorizontal: 12,
     paddingBottom: 8,
   },
   weekdays: { flexDirection: "row", paddingVertical: 13 },
@@ -727,37 +842,44 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderCurve: "continuous",
     borderRadius: 12,
     borderWidth: 1,
-    height: 72,
     justifyContent: "flex-start",
-    paddingTop: 6,
+    minHeight: 72,
+    paddingVertical: 6,
     width: "14.2857%",
   },
   calendarCellSelected: {
-    backgroundColor: withAlpha(palette.tint, 0.04),
-    borderColor: palette.lineStrong,
+    backgroundColor: withAlpha(palette.action, 0.1),
+    borderColor: palette.action,
   },
   dayNumberWrap: {
     alignItems: "center",
     borderRadius: 999,
-    height: 26,
     justifyContent: "center",
-    width: 26,
+    minHeight: 26,
+    minWidth: 26,
+    paddingHorizontal: 4,
   },
-  todayNumberWrap: { backgroundColor: palette.text },
+  todayNumberWrap: { backgroundColor: palette.action },
   dayNumber: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
-    fontWeight: "700",
   },
-  todayNumber: { color: palette.onPrimary },
-  dayTotalWrap: { alignItems: "center", gap: 4, marginTop: 5 },
+  selectedNumber: { color: palette.text },
+  todayNumber: { color: palette.onAction },
+  dayTotalWrap: {
+    alignItems: "center",
+    gap: 4,
+    marginTop: 5,
+    width: "100%",
+  },
   daySignal: { height: 1, width: 15 },
   dayTotal: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(6),
-    maxWidth: 42,
+    fontVariant: ["tabular-nums"],
+    maxWidth: "94%",
   },
   emptyDaySignal: {
     backgroundColor: palette.line,
@@ -771,17 +893,23 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     justifyContent: "space-between",
     marginHorizontal: 20,
     minHeight: 58,
+    paddingVertical: 10,
   },
   selectedLabel: {
     color: palette.textMuted,
+    flex: 1,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
     letterSpacing: 0.65,
+    marginRight: 12,
   },
   selectedCount: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
+    fontVariant: ["tabular-nums"],
   },
-  selectedLedger: { marginHorizontal: 20 },
+  selectedLedger: { marginHorizontal: 0 },
+  selectedStateWrap: { paddingHorizontal: 20 },
 });

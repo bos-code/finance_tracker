@@ -39,12 +39,13 @@ import { parseAmountInput } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { type ComponentRef, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  PixelRatio,
   Platform,
   ScrollView,
   StyleSheet,
@@ -105,31 +106,35 @@ function SectionHeading({
 function Metric({
   amount,
   label,
+  stacked,
   tone,
 }: {
   amount: string;
   label: string;
+  stacked: boolean;
   tone: "income" | "expense";
 }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
   return (
-    <View style={styles.metric}>
-      <View
-        style={[
-          styles.metricSignal,
-          {
-            backgroundColor:
-              tone === "income" ? palette.income : palette.expense,
-          },
-        ]}
-      />
-      <Text style={styles.metricLabel}>{label}</Text>
+    <View style={[styles.metric, stacked ? styles.metricStacked : null]}>
+      <View style={styles.metricLabelRow}>
+        <View
+          style={[
+            styles.metricSignal,
+            {
+              backgroundColor:
+                tone === "income" ? palette.income : palette.expense,
+            },
+          ]}
+        />
+        <Text style={styles.metricLabel}>{label}</Text>
+      </View>
       <Text
-        adjustsFontSizeToFit
-        minimumFontScale={0.7}
-        numberOfLines={1}
-        style={styles.metricValue}>
+        style={[
+          styles.metricValue,
+          stacked ? styles.metricValueStacked : null,
+        ]}>
         {amount}
       </Text>
     </View>
@@ -137,17 +142,30 @@ function Metric({
 }
 
 export function HomeScreen() {
-  const { palette } = useTheme();
+  const { fontScale: appFontScale, palette } = useTheme();
   const styles = useStyles(createStyles);
   const { user } = useAuth();
+  const osFontScale = PixelRatio.getFontScale();
+  const effectiveFontScale = Math.max(osFontScale, appFontScale);
+  const isLargeFontScale = effectiveFontScale >= 1.45;
+  const isHighOsScale = osFontScale >= 1.45;
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const composerSectionYRef = useRef(0);
   const currency = useAppStore((state) => state.currency);
-  const { activeAccount, errorCode: workspaceError, workspace } = useWorkspace();
+  const {
+    activeAccount,
+    errorCode: workspaceError,
+    isLoading: workspaceLoading,
+    refresh: refreshWorkspace,
+    workspace,
+  } = useWorkspace();
   const {
     conflictCount,
     failedCount,
     isOnline,
     pendingCount,
     refreshPendingCount,
+    retryFailed,
   } = useOffline();
   const insets = useSafeAreaInsets();
   const now = new Date();
@@ -215,23 +233,30 @@ export function HomeScreen() {
   const firstName = user?.fullName?.trim().split(/\s+/)[0] || "there";
   const monthLabel = now.toLocaleDateString("en-US", { month: "long" });
 
-  const closeDrawer = useCallback(() => setActiveDrawer("none"), []);
-  const openDrawer = useCallback((drawer: DrawerType) => {
+  const closeDrawer = () => setActiveDrawer("none");
+  const openDrawer = (drawer: DrawerType) => {
     Keyboard.dismiss();
     setActiveDrawer(drawer);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, []);
+  };
+  const jumpToComposer = () => {
+    scrollViewRef.current?.scrollTo({
+      y: Math.max(0, composerSectionYRef.current - 12),
+      animated: true,
+    });
+    openDrawer("amount");
+  };
+  const closeFeedback = () => {
+    setFeedback((current) => ({ ...current, visible: false }));
+  };
 
-  const switchType = useCallback(
-    (nextType: TransactionType) => {
-      setType(nextType);
-      const categories =
-        nextType === "Expenditure" ? expCategories : revCategories;
-      setCategoryId(categories[0]?.id ?? "");
-      void Haptics.selectionAsync();
-    },
-    [expCategories, revCategories],
-  );
+  const switchType = (nextType: TransactionType) => {
+    setType(nextType);
+    const categories =
+      nextType === "Expenditure" ? expCategories : revCategories;
+    setCategoryId(categories[0]?.id ?? "");
+    void Haptics.selectionAsync();
+  };
 
   const formatSaveError = useCallback((error: unknown) => {
     if (!error) return "The transaction could not be saved.";
@@ -384,10 +409,45 @@ export function HomeScreen() {
     }
   };
 
-  const viewTransactions = useCallback(() => {
+  const viewTransactions = () => {
     setFeedback((current) => ({ ...current, visible: false }));
     router.push(ROUTES.TABS_CALENDAR as never);
-  }, []);
+  };
+
+  const workspaceUnavailable =
+    !workspace && (workspaceLoading || Boolean(workspaceError));
+  const workspaceErrorMessage =
+    workspaceError === "PERMISSION_DENIED"
+      ? "Permission denied while opening your workspace. Tap to retry."
+      : workspaceError === "NETWORK_UNAVAILABLE"
+        ? "Connect once to load your workspace on this device. Tap to retry."
+        : workspaceError === "AUTHENTICATION_REQUIRED"
+          ? "Sign in required to load your workspace. Tap to retry."
+          : "Could not load your workspace. Tap to retry.";
+
+  const syncActionable = conflictCount > 0 || failedCount > 0;
+  const syncIconColor =
+    conflictCount > 0
+      ? palette.expense
+      : failedCount > 0 || pendingCount > 0
+        ? palette.warning
+        : palette.textQuiet;
+  const syncIconName =
+    conflictCount > 0
+      ? "alert-octagon-outline"
+      : failedCount > 0
+        ? "cloud-alert-outline"
+        : pendingCount > 0
+          ? "cloud-sync-outline"
+          : "check-circle-outline";
+  const syncLabel =
+    conflictCount > 0
+      ? `${conflictCount} ${conflictCount === 1 ? "entry needs" : "entries need"} review · Open ledger`
+      : failedCount > 0
+        ? `${failedCount} ${failedCount === 1 ? "entry" : "entries"} could not sync · ${isOnline ? "Tap to retry" : "Open ledger"}`
+        : pendingCount > 0
+          ? `${pendingCount} ${pendingCount === 1 ? "entry" : "entries"} waiting to sync`
+          : "Ledger is current";
 
   return (
     <Screen backgroundColor={palette.canvas} className="px-0">
@@ -396,8 +456,12 @@ export function HomeScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.fill}>
         <ScrollView
+          ref={scrollViewRef}
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 116 + insets.bottom },
+          ]}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
@@ -411,6 +475,7 @@ export function HomeScreen() {
             </View>
             <View style={styles.headerCopy}>
               <Text style={styles.eyebrow}>FINANCE TRACKER / PERSONAL</Text>
+              <Text style={styles.homeTitle}>Home</Text>
               <Text style={styles.greeting}>
                 {getGreeting()}, {firstName}.
               </Text>
@@ -442,62 +507,97 @@ export function HomeScreen() {
               <Text style={styles.heroCode}>{currency.code}</Text>
             </View>
             <Text
-              accessibilityLabel={`Net position ${formatMoney(summary.remaining, currency)}`}
-              adjustsFontSizeToFit
-              numberOfLines={1}
+              accessibilityLabel={
+                workspaceUnavailable
+                  ? workspaceLoading
+                    ? "Loading net position"
+                    : "Net position unavailable"
+                  : `Net position ${formatMoney(summary.remaining, currency)}`
+              }
+              adjustsFontSizeToFit={!isHighOsScale}
+              minimumFontScale={0.55}
+              numberOfLines={isHighOsScale ? undefined : 1}
               style={styles.balance}>
-              {formatMoney(summary.remaining, currency)}
+              {workspaceUnavailable
+                ? "—"
+                : formatMoney(summary.remaining, currency)}
             </Text>
             <Text style={styles.balanceCaption}>
               Income minus outflow for {currency.code}-base entries this month
             </Text>
 
-            <View style={styles.metricsRow}>
+            <View style={styles.metricsList}>
               <Metric
-                amount={formatMoney(summary.totalRevenue, currency)}
+                amount={
+                  workspaceUnavailable
+                    ? "—"
+                    : formatMoney(summary.totalRevenue, currency)
+                }
                 label="INCOME"
+                stacked={isLargeFontScale}
                 tone="income"
               />
-              <View style={styles.metricDivider} />
               <Metric
-                amount={formatMoney(summary.totalExpenditure, currency)}
+                amount={
+                  workspaceUnavailable
+                    ? "—"
+                    : formatMoney(summary.totalExpenditure, currency)
+                }
                 label="OUTFLOW"
+                stacked={isLargeFontScale}
                 tone="expense"
               />
             </View>
           </View>
 
-          <View style={styles.syncLine}>
+          <Pressable
+            accessibilityHint="Jumps to the transaction composer and opens the number pad"
+            accessibilityLabel="Record transaction"
+            accessibilityRole="button"
+            onPress={jumpToComposer}
+            style={({ pressed }) => [
+              styles.primaryCta,
+              { opacity: pressed ? 0.82 : 1 },
+            ]}>
             <MaterialCommunityIcons
-              color={
-                conflictCount > 0
-                  ? palette.expense
-                  : pendingCount > 0
-                    ? palette.warning
-                    : palette.textQuiet
-              }
-              name={
-                conflictCount > 0
-                  ? "alert-octagon-outline"
-                  : failedCount > 0
-                    ? "cloud-alert-outline"
-                    : pendingCount > 0
-                      ? "cloud-sync-outline"
-                      : "check-circle-outline"
-              }
-              size={16}
+              color={palette.onAction}
+              name="plus"
+              size={20}
             />
-            <Text style={styles.syncText}>
-              {conflictCount > 0
-                ? `${conflictCount} ${conflictCount === 1 ? "entry needs" : "entries need"} review`
-                : failedCount > 0
-                  ? `${failedCount} ${failedCount === 1 ? "entry" : "entries"} could not sync`
-                  : pendingCount > 0
-                    ? `${pendingCount} ${pendingCount === 1 ? "entry" : "entries"} waiting to sync`
-                    : "Ledger is current"}
-            </Text>
-            <View style={styles.syncRule} />
-          </View>
+            <Text style={styles.primaryCtaText}>Record transaction</Text>
+          </Pressable>
+
+          {syncActionable ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={
+                conflictCount > 0 || !isOnline
+                  ? viewTransactions
+                  : () => void retryFailed()
+              }
+              style={({ pressed }) => [
+                styles.syncLine,
+                { opacity: pressed ? 0.64 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={syncIconColor}
+                name={syncIconName}
+                size={16}
+              />
+              <Text style={styles.syncText}>{syncLabel}</Text>
+              <View style={styles.syncRule} />
+            </Pressable>
+          ) : (
+            <View style={styles.syncLine}>
+              <MaterialCommunityIcons
+                color={syncIconColor}
+                name={syncIconName}
+                size={16}
+              />
+              <Text style={styles.syncText}>{syncLabel}</Text>
+              <View style={styles.syncRule} />
+            </View>
+          )}
 
           <SectionHeading
             action="Open ledger"
@@ -506,7 +606,27 @@ export function HomeScreen() {
           />
 
           <View style={styles.ledger}>
-            {transactionsLoading ? (
+            {!workspace && workspaceLoading ? (
+              <View style={styles.stateRow}>
+                <ActivityIndicator color={palette.textMuted} size="small" />
+                <Text style={styles.stateText}>Preparing your workspace…</Text>
+              </View>
+            ) : !workspace && workspaceError ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => void refreshWorkspace()}
+                style={({ pressed }) => [
+                  styles.stateRow,
+                  { opacity: pressed ? 0.62 : 1 },
+                ]}>
+                <MaterialCommunityIcons
+                  color={palette.warning}
+                  name="refresh"
+                  size={18}
+                />
+                <Text style={styles.stateText}>{workspaceErrorMessage}</Text>
+              </Pressable>
+            ) : transactionsLoading ? (
               <View style={styles.stateRow}>
                 <ActivityIndicator color={palette.textMuted} size="small" />
                 <Text style={styles.stateText}>Reading your ledger…</Text>
@@ -558,6 +678,7 @@ export function HomeScreen() {
                   day: "numeric",
                   month: "short",
                 });
+                const formattedTxAmount = `${isIncome ? "+" : "−"}${formatMoney(transaction.amount, transactionCurrency)}`;
 
                 return (
                   <Pressable
@@ -568,6 +689,7 @@ export function HomeScreen() {
                     onPress={viewTransactions}
                     style={({ pressed }) => [
                       styles.ledgerRow,
+                      isLargeFontScale ? styles.ledgerRowStacked : null,
                       index === recentTransactions.length - 1
                         ? styles.ledgerRowLast
                         : null,
@@ -587,43 +709,54 @@ export function HomeScreen() {
                       <MaterialCommunityIcons
                         color={palette.textMuted}
                         name={(category?.icon ?? "circle-outline") as never}
-                        size={18}
+                        size={19}
                       />
                     </View>
                     <View style={styles.transactionCopy}>
-                      <Text numberOfLines={1} style={styles.transactionName}>
+                      <Text numberOfLines={2} style={styles.transactionName}>
                         {transaction.note || category?.label || "Unlabelled entry"}
                       </Text>
                       <Text style={styles.transactionMeta}>
                         {category?.label ?? "Other"} · {sourceLabel} · {dateLabel}
                         {syncLabel ? ` · ${syncLabel}` : ""}
                       </Text>
+                      {isLargeFontScale ? (
+                        <Text
+                          style={[
+                            styles.transactionAmount,
+                            styles.transactionAmountStacked,
+                            {
+                              color: isIncome ? palette.income : palette.text,
+                            },
+                          ]}>
+                          {formattedTxAmount}
+                        </Text>
+                      ) : null}
                     </View>
-                    <Text
-                      style={[
-                        styles.transactionAmount,
-                        {
-                          color: isIncome ? palette.income : palette.text,
-                        },
-                      ]}>
-                      {isIncome ? "+" : "−"}
-                      {formatMoney(transaction.amount, transactionCurrency)}
-                    </Text>
+                    {!isLargeFontScale ? (
+                      <Text
+                        style={[
+                          styles.transactionAmount,
+                          {
+                            color: isIncome ? palette.income : palette.text,
+                          },
+                        ]}>
+                        {formattedTxAmount}
+                      </Text>
+                    ) : null}
                   </Pressable>
                 );
               })
             )}
           </View>
 
-          <View style={styles.captureSection}>
+          <View
+            onLayout={(event) => {
+              composerSectionYRef.current = event.nativeEvent.layout.y;
+            }}
+            style={styles.captureSection}>
             <SectionHeading label="Record movement" />
             <View style={styles.composer}>
-              <View style={styles.composerThreads}>
-                <View style={[styles.composerThread, styles.threadAmber]} />
-                <View style={[styles.composerThread, styles.threadViolet]} />
-                <View style={[styles.composerThread, styles.threadCyan]} />
-              </View>
-
               <View style={styles.typeSwitch}>
                 {TYPE_OPTIONS.map((option) => {
                   const selected = type === option.value;
@@ -657,12 +790,14 @@ export function HomeScreen() {
                 onPress={() => openDrawer("amount")}
                 style={({ pressed }) => [
                   styles.amountField,
-                  { opacity: pressed ? 0.64 : 1 },
+                  activeDrawer === "amount" ? styles.amountFieldActive : null,
+                  { opacity: pressed ? 0.72 : 1 },
                 ]}>
                 <Text style={styles.amountCurrency}>{currency.symbol}</Text>
                 <Text
-                  adjustsFontSizeToFit
-                  numberOfLines={1}
+                  adjustsFontSizeToFit={!isHighOsScale}
+                  minimumFontScale={0.55}
+                  numberOfLines={isHighOsScale ? undefined : 1}
                   style={[
                     styles.amountInput,
                     !amount ? styles.amountPlaceholder : null,
@@ -670,7 +805,11 @@ export function HomeScreen() {
                   {amount || "0"}
                 </Text>
                 <MaterialCommunityIcons
-                  color={palette.textQuiet}
+                  color={
+                    activeDrawer === "amount"
+                      ? palette.action
+                      : palette.textQuiet
+                  }
                   name="dialpad"
                   size={19}
                 />
@@ -684,14 +823,29 @@ export function HomeScreen() {
                     styles.detailRow,
                     { opacity: pressed ? 0.64 : 1 },
                   ]}>
-                  <Text style={styles.detailLabel}>DATE</Text>
-                  <Text style={styles.detailValue}>
-                    {date.toLocaleDateString("en-US", {
-                      day: "numeric",
-                      month: "short",
-                      year: "numeric",
-                    })}
-                  </Text>
+                  {isLargeFontScale ? (
+                    <View style={styles.detailStackedCopy}>
+                      <Text style={styles.detailLabel}>DATE</Text>
+                      <Text style={[styles.detailValue, styles.detailValueStacked]}>
+                        {date.toLocaleDateString("en-US", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.detailLabel}>DATE</Text>
+                      <Text style={styles.detailValue}>
+                        {date.toLocaleDateString("en-US", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </Text>
+                    </>
+                  )}
                   <MaterialCommunityIcons
                     color={palette.textQuiet}
                     name="chevron-right"
@@ -706,10 +860,23 @@ export function HomeScreen() {
                     styles.detailRow,
                     { opacity: pressed ? 0.64 : 1 },
                   ]}>
-                  <Text style={styles.detailLabel}>NOTE</Text>
-                  <Text numberOfLines={1} style={styles.detailValue}>
-                    {note || "Add context"}
-                  </Text>
+                  {isLargeFontScale ? (
+                    <View style={styles.detailStackedCopy}>
+                      <Text style={styles.detailLabel}>NOTE</Text>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.detailValue, styles.detailValueStacked]}>
+                        {note || "Add context"}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.detailLabel}>NOTE</Text>
+                      <Text numberOfLines={1} style={styles.detailValue}>
+                        {note || "Add context"}
+                      </Text>
+                    </>
+                  )}
                   <MaterialCommunityIcons
                     color={palette.textQuiet}
                     name="chevron-right"
@@ -718,17 +885,37 @@ export function HomeScreen() {
                 </Pressable>
 
                 <Pressable
-                  accessibilityHint="Selects an optional private receipt"
+                  accessibilityHint={
+                    isOnline
+                      ? "Selects an optional private receipt"
+                      : "Receipt attachment is unavailable offline"
+                  }
                   accessibilityRole="button"
                   onPress={() => void chooseReceipt()}
                   style={({ pressed }) => [
                     styles.detailRow,
+                    styles.detailRowLast,
                     { opacity: pressed ? 0.64 : 1 },
                   ]}>
-                  <Text style={styles.detailLabel}>RECEIPT</Text>
-                  <Text numberOfLines={1} style={styles.detailValue}>
-                    {pendingReceipt?.originalFilename ?? "Optional / private"}
-                  </Text>
+                  {isLargeFontScale ? (
+                    <View style={styles.detailStackedCopy}>
+                      <Text style={styles.detailLabel}>RECEIPT</Text>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.detailValue, styles.detailValueStacked]}>
+                        {pendingReceipt?.originalFilename ??
+                          (isOnline ? "Optional / private" : "Unavailable offline")}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.detailLabel}>RECEIPT</Text>
+                      <Text numberOfLines={1} style={styles.detailValue}>
+                        {pendingReceipt?.originalFilename ??
+                          (isOnline ? "Optional / private" : "Unavailable offline")}
+                      </Text>
+                    </>
+                  )}
                   <MaterialCommunityIcons
                     color={palette.textQuiet}
                     name="paperclip"
@@ -807,6 +994,7 @@ export function HomeScreen() {
                         size={17}
                       />
                       <Text
+                        numberOfLines={1}
                         style={[
                           styles.categoryLabel,
                           selected ? styles.categoryLabelActive : null,
@@ -856,14 +1044,14 @@ export function HomeScreen() {
                   { opacity: pressed ? 0.76 : 1 },
                 ]}>
                 {isSubmitting || receiptUpload.isPending ? (
-                  <ActivityIndicator color={palette.canvas} size="small" />
+                  <ActivityIndicator color={palette.onAction} size="small" />
                 ) : (
                   <>
                     <Text style={styles.saveButtonText}>
                       Record {type === "Revenue" ? "income" : "outflow"}
                     </Text>
                     <MaterialCommunityIcons
-                      color={palette.canvas}
+                      color={palette.onAction}
                       name="arrow-top-right"
                       size={19}
                     />
@@ -878,6 +1066,7 @@ export function HomeScreen() {
       <Modal
         animationType="fade"
         onRequestClose={closeDrawer}
+        statusBarTranslucent
         transparent
         visible={activeDrawer === "date"}>
         <View style={styles.centeredModal}>
@@ -887,13 +1076,18 @@ export function HomeScreen() {
             onPress={closeDrawer}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.calendarShell}>
+          <ScrollView
+            bounces={false}
+            contentContainerStyle={styles.calendarScrollContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            style={styles.calendarShell}>
             <CustomCalendar
               onClose={closeDrawer}
               onSelectDate={setDate}
               selectedDate={date}
             />
-          </View>
+          </ScrollView>
         </View>
       </Modal>
 
@@ -910,12 +1104,9 @@ export function HomeScreen() {
             onPress={closeDrawer}
             style={StyleSheet.absoluteFill}
           />
-          <View
-            style={[
-              styles.numberPadShell,
-              { paddingBottom: Math.max(insets.bottom, 20) },
-            ]}>
+          <View style={[styles.numberPadShell, { paddingBottom: insets.bottom }]}>
             <UnifiedNumpad
+              bottomInset={insets.bottom}
               mode="amount"
               onChange={(value) => {
                 const raw = value.replace(/[^0-9.]/g, "");
@@ -960,52 +1151,56 @@ export function HomeScreen() {
               { paddingBottom: Math.max(insets.bottom, 24) },
             ]}>
             <View style={styles.sheetHandle} />
-            <View style={styles.sheetHeader}>
-              <View>
-                <Text style={styles.sheetEyebrow}>LEDGER CONTEXT</Text>
-                <Text style={styles.sheetTitle}>Add a note</Text>
+            <ScrollView
+              bounces={false}
+              contentContainerStyle={styles.noteScrollContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}>
+              <View style={styles.sheetHeader}>
+                <View style={styles.sheetTitleWrap}>
+                  <Text style={styles.sheetEyebrow}>LEDGER CONTEXT</Text>
+                  <Text style={styles.sheetTitle}>Add a note</Text>
+                </View>
+                <Pressable
+                  accessibilityLabel="Close"
+                  accessibilityRole="button"
+                  hitSlop={8}
+                  onPress={closeDrawer}>
+                  <MaterialCommunityIcons
+                    color={palette.textMuted}
+                    name="close"
+                    size={22}
+                  />
+                </Pressable>
               </View>
+              <TextInput
+                autoFocus
+                multiline
+                onChangeText={setNote}
+                placeholder="What should future you remember about this entry?"
+                placeholderTextColor={palette.textQuiet}
+                selectionColor={palette.text}
+                style={styles.noteInput}
+                textAlignVertical="top"
+                value={note}
+              />
               <Pressable
-                accessibilityLabel="Close"
                 accessibilityRole="button"
-                hitSlop={8}
-                onPress={closeDrawer}>
-                <MaterialCommunityIcons
-                  color={palette.textMuted}
-                  name="close"
-                  size={22}
-                />
+                onPress={closeDrawer}
+                style={({ pressed }) => [
+                  styles.sheetConfirm,
+                  { opacity: pressed ? 0.74 : 1 },
+                ]}>
+                <Text style={styles.sheetConfirmText}>Keep note</Text>
               </Pressable>
-            </View>
-            <TextInput
-              autoFocus
-              multiline
-              onChangeText={setNote}
-              placeholder="What should future you remember about this entry?"
-              placeholderTextColor={palette.textQuiet}
-              selectionColor={palette.text}
-              style={styles.noteInput}
-              textAlignVertical="top"
-              value={note}
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={closeDrawer}
-              style={({ pressed }) => [
-                styles.sheetConfirm,
-                { opacity: pressed ? 0.74 : 1 },
-              ]}>
-              <Text style={styles.sheetConfirmText}>Keep note</Text>
-            </Pressable>
+            </ScrollView>
           </View>
         </KeyboardAvoidingView>
       </Modal>
 
       <SaveFeedback
         message={feedback.message}
-        onDone={() =>
-          setFeedback((current) => ({ ...current, visible: false }))
-        }
+        onDone={closeFeedback}
         onPrimaryAction={
           feedback.type === "success" ? viewTransactions : undefined
         }
@@ -1038,14 +1233,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   fill: { flex: 1 },
   scrollContent: {
-    paddingBottom: 150,
     paddingHorizontal: 20,
   },
   header: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
-    paddingBottom: 22,
+    flexWrap: "wrap",
+    gap: 8,
+    paddingBottom: 18,
     paddingTop: 10,
   },
   brandMark: {
@@ -1054,21 +1249,31 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderCurve: "continuous",
     borderRadius: 14,
     borderWidth: 1,
+    flexShrink: 0,
     height: 42,
     justifyContent: "center",
     width: 42,
   },
-  headerCopy: { flex: 1, gap: 3 },
+  headerCopy: { flex: 1, gap: 2, minWidth: 160 },
   eyebrow: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
     letterSpacing: 1.2,
+    lineHeight: lh(9, 13),
   },
-  greeting: {
+  homeTitle: {
     color: palette.text,
     fontFamily: fonts.display,
-    fontSize: fs(18),
+    fontSize: fs(24),
+    letterSpacing: -0.4,
+    lineHeight: lh(24, 29),
+  },
+  greeting: {
+    color: palette.textMuted,
+    fontFamily: fonts.editorialItalic,
+    fontSize: fs(17),
+    lineHeight: lh(17, 23),
   },
   networkStatus: {
     alignItems: "center",
@@ -1076,6 +1281,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
+    flexShrink: 0,
     gap: 6,
     paddingHorizontal: 9,
     paddingVertical: 6,
@@ -1090,16 +1296,15 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   hero: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,
-    minHeight: 274,
     overflow: "hidden",
-    paddingBottom: 28,
+    paddingBottom: 18,
     paddingLeft: 22,
     paddingTop: 22,
     position: "relative",
   },
   heroRail: {
     backgroundColor: palette.text,
-    bottom: 28,
+    bottom: 20,
     left: 0,
     opacity: 0.82,
     position: "absolute",
@@ -1109,6 +1314,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   heroTopline: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   heroLabel: {
@@ -1125,46 +1332,84 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   balance: {
     color: palette.text,
-    fontFamily: fonts.display,
-    fontSize: fs(44),
-    letterSpacing: -1.6,
-    marginTop: 30,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(40),
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -1.4,
+    lineHeight: lh(40, 48),
+    marginTop: 22,
   },
   balanceCaption: {
     color: palette.textQuiet,
     fontFamily: fonts.body,
     fontSize: fs(12),
+    lineHeight: lh(12, 17),
     marginTop: 7,
   },
-  metricsRow: {
-    alignItems: "stretch",
-    flexDirection: "row",
-    marginTop: 35,
+  metricsList: {
+    marginTop: 22,
   },
-  metric: { flex: 1, gap: 5, paddingRight: 16, position: "relative" },
+  metric: {
+    alignItems: "center",
+    borderTopColor: palette.line,
+    borderTopWidth: 1,
+    flexDirection: "row",
+    gap: 12,
+    justifyContent: "space-between",
+    paddingVertical: 12,
+  },
+  metricStacked: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: 4,
+  },
+  metricLabelRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexShrink: 0,
+    gap: 8,
+  },
   metricSignal: {
-    height: 1,
-    left: 0,
-    position: "absolute",
-    top: -10,
-    width: 42,
+    borderRadius: 1,
+    height: 10,
+    width: 2,
   },
   metricLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
-    fontSize: fs(9),
+    fontSize: fs(10),
     letterSpacing: 1,
   },
   metricValue: {
     color: palette.text,
-    fontFamily: fonts.ledger,
-    // Capped so a full amount stays on one line in a half-width column.
-    fontSize: Math.min(fs(13), 17),
+    flexShrink: 1,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(15),
+    fontVariant: ["tabular-nums"],
+    lineHeight: lh(15, 21),
+    textAlign: "right",
   },
-  metricDivider: {
-    backgroundColor: palette.line,
-    marginRight: 18,
-    width: 1,
+  metricValueStacked: {
+    textAlign: "left",
+  },
+  primaryCta: {
+    alignItems: "center",
+    backgroundColor: palette.action,
+    borderCurve: "continuous",
+    borderRadius: 16,
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "center",
+    marginTop: 16,
+    minHeight: 50,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  primaryCtaText: {
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(14),
+    lineHeight: lh(14, 19),
   },
   syncLine: {
     alignItems: "center",
@@ -1174,16 +1419,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   syncText: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(11),
+    lineHeight: lh(11, 16),
   },
-  syncRule: { backgroundColor: palette.line, flex: 1, height: 1 },
+  syncRule: {
+    backgroundColor: palette.line,
+    flex: 1,
+    height: 1,
+    minWidth: 16,
+  },
   sectionHeading: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
     marginBottom: 13,
-    marginTop: 18,
+    marginTop: 14,
   },
   sectionTitleRow: { alignItems: "center", flexDirection: "row", gap: 9 },
   sectionIndex: {
@@ -1196,12 +1450,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(20),
+    lineHeight: lh(20, 26),
   },
   sectionAction: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
+    lineHeight: lh(12, 17),
   },
   ledger: {
     borderColor: palette.line,
@@ -1218,37 +1473,57 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     minHeight: 72,
     paddingHorizontal: 14,
+    paddingVertical: 12,
     position: "relative",
   },
+  ledgerRowStacked: {
+    alignItems: "flex-start",
+  },
   ledgerRowLast: { borderBottomWidth: 0 },
-  transactionSignal: { height: 28, marginRight: 11, width: 1 },
+  transactionSignal: {
+    flexShrink: 0,
+    height: 28,
+    marginRight: 11,
+    width: 2,
+  },
   transactionIcon: {
     alignItems: "center",
-    borderColor: palette.line,
-    borderRadius: 12,
-    borderWidth: 1,
-    height: 36,
+    flexShrink: 0,
     justifyContent: "center",
-    marginRight: 11,
-    width: 36,
+    marginRight: 10,
+    width: 24,
   },
-  transactionCopy: { flex: 1, gap: 4, marginRight: 8 },
+  transactionCopy: {
+    flex: 1,
+    gap: 4,
+    marginRight: 8,
+    minWidth: 0,
+  },
   transactionName: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "600",
+    lineHeight: lh(13, 18),
   },
   transactionMeta: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
+    fontVariant: ["tabular-nums"],
     letterSpacing: 0.35,
+    lineHeight: lh(8, 14),
   },
   transactionAmount: {
-    fontFamily: fonts.ledger,
-    fontSize: fs(11),
+    flexShrink: 0,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(12),
+    fontVariant: ["tabular-nums"],
+    lineHeight: lh(12, 18),
     textAlign: "right",
+  },
+  transactionAmountStacked: {
+    marginTop: 4,
+    textAlign: "left",
   },
   stateRow: {
     alignItems: "center",
@@ -1261,14 +1536,17 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   stateText: {
     color: palette.textMuted,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(12),
+    lineHeight: lh(12, 18),
   },
   emptyLedger: { backgroundColor: palette.surface, gap: 7, padding: 20 },
   emptyTitle: {
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(17),
+    lineHeight: lh(17, 23),
   },
   emptyBody: {
     color: palette.textQuiet,
@@ -1281,69 +1559,68 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     backgroundColor: palette.surface,
     borderColor: palette.lineStrong,
     borderCurve: "continuous",
-    borderRadius: 26,
+    borderRadius: 24,
     borderWidth: 1,
     overflow: "hidden",
     padding: 16,
     position: "relative",
   },
-  composerThreads: {
-    height: 5,
-    left: 18,
-    overflow: "hidden",
-    position: "absolute",
-    right: 18,
-    top: 0,
-  },
-  composerThread: { height: 1, position: "absolute", width: "58%" },
-  threadAmber: { backgroundColor: palette.signalAmber, left: 0, top: 0 },
-  threadViolet: {
-    backgroundColor: palette.signalViolet,
-    left: "34%",
-    top: 2,
-  },
-  threadCyan: { backgroundColor: palette.signalCyan, right: 0, top: 4 },
   typeSwitch: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,
     flexDirection: "row",
-    marginBottom: 12,
+    marginBottom: 14,
   },
   typeOption: {
     alignItems: "center",
     borderBottomColor: "transparent",
-    borderBottomWidth: 1,
+    borderBottomWidth: 2,
     flex: 1,
-    paddingVertical: 14,
+    minHeight: 46,
+    justifyContent: "center",
+    paddingVertical: 12,
   },
   typeOptionActive: { borderBottomColor: palette.text },
   typeLabel: {
     color: palette.textQuiet,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "700",
+    lineHeight: lh(12, 17),
   },
   typeLabelActive: { color: palette.text },
   amountField: {
     alignItems: "center",
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
+    backgroundColor: palette.canvasRaised,
+    borderColor: palette.lineStrong,
+    borderCurve: "continuous",
+    borderRadius: 16,
+    borderWidth: 1,
     flexDirection: "row",
     gap: 10,
-    minHeight: 94,
-    paddingHorizontal: 4,
+    marginBottom: 8,
+    minHeight: 86,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  amountFieldActive: {
+    borderColor: palette.action,
+    borderWidth: 1.5,
   },
   amountCurrency: {
     color: palette.textMuted,
-    fontFamily: fonts.display,
-    fontSize: fs(24),
+    fontFamily: fonts.ledger,
+    fontSize: fs(22),
+    lineHeight: lh(22, 28),
   },
   amountInput: {
     color: palette.text,
     flex: 1,
-    fontFamily: fonts.display,
-    fontSize: fs(39),
-    letterSpacing: -1,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(36),
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.8,
+    lineHeight: lh(36, 44),
+    minWidth: 0,
   },
   amountPlaceholder: { color: palette.textQuiet },
   detailsLedger: { borderBottomColor: palette.line, borderBottomWidth: 1 },
@@ -1355,20 +1632,35 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     gap: 10,
     minHeight: 50,
     paddingHorizontal: 4,
+    paddingVertical: 12,
+  },
+  detailRowLast: {
+    borderBottomWidth: 0,
+  },
+  detailStackedCopy: {
+    flex: 1,
+    gap: 4,
+    minWidth: 0,
   },
   detailLabel: {
     color: palette.textQuiet,
+    flexShrink: 0,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
     letterSpacing: 1,
-    width: 76,
+    minWidth: 76,
   },
   detailValue: {
     color: palette.textMuted,
     flex: 1,
     fontFamily: fonts.body,
     fontSize: fs(12),
+    lineHeight: lh(12, 18),
     textAlign: "right",
+  },
+  detailValueStacked: {
+    flex: 0,
+    textAlign: "left",
   },
   receiptSelection: {
     alignItems: "center",
@@ -1380,6 +1672,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     minHeight: 42,
     overflow: "hidden",
     paddingHorizontal: 9,
+    paddingVertical: 8,
     position: "relative",
   },
   receiptSignal: {
@@ -1395,6 +1688,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flex: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
+    fontVariant: ["tabular-nums"],
     letterSpacing: 0.35,
   },
   receiptRemove: {
@@ -1406,15 +1700,17 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   categoryHeader: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
     paddingHorizontal: 4,
     paddingTop: 16,
   },
   editLabel: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
+    lineHeight: lh(12, 17),
   },
   categoryList: { gap: 8, paddingBottom: 18, paddingTop: 12 },
   categoryChip: {
@@ -1425,9 +1721,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flexDirection: "row",
     gap: 7,
+    maxWidth: 220,
     minHeight: 40,
     overflow: "hidden",
     paddingHorizontal: 11,
+    paddingVertical: 6,
     position: "relative",
   },
   categoryChipActive: {
@@ -1437,9 +1735,10 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   categorySignal: { bottom: 0, left: 0, position: "absolute", top: 0, width: 2 },
   categoryLabel: {
     color: palette.textQuiet,
-    fontFamily: fonts.body,
+    flexShrink: 1,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
-    fontWeight: "600",
+    lineHeight: lh(11, 16),
   },
   categoryLabelActive: { color: palette.text },
   receiptProgress: { gap: 7, marginBottom: 14 },
@@ -1457,39 +1756,48 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   saveButton: {
     alignItems: "center",
-    backgroundColor: palette.text,
+    backgroundColor: palette.action,
     borderCurve: "continuous",
     borderRadius: 16,
     flexDirection: "row",
     gap: 9,
-    height: 54,
     justifyContent: "center",
+    minHeight: 54,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   saveButtonDisabled: { opacity: 0.52 },
   saveButtonText: {
-    color: palette.canvas,
-    fontFamily: fonts.body,
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "800",
+    lineHeight: lh(13, 18),
   },
   centeredModal: {
     backgroundColor: withAlpha(palette.black, 0.78),
     flex: 1,
     justifyContent: "center",
     paddingHorizontal: 18,
+    paddingVertical: 24,
   },
-  calendarShell: { zIndex: 1 },
+  calendarShell: {
+    maxHeight: "88%",
+    width: "100%",
+    zIndex: 1,
+  },
+  calendarScrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+  },
   bottomModal: {
     backgroundColor: withAlpha(palette.black, 0.68),
     flex: 1,
     justifyContent: "flex-end",
   },
   numberPadShell: {
-    backgroundColor: palette.surfaceRaised,
-    borderTopColor: palette.lineStrong,
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    borderTopWidth: 1,
+    backgroundColor: palette.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     overflow: "hidden",
   },
   noteSheet: {
@@ -1498,10 +1806,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    gap: 18,
+    gap: 14,
+    maxHeight: "86%",
     paddingHorizontal: 20,
     paddingTop: 11,
     zIndex: 1,
+  },
+  noteScrollContent: {
+    gap: 16,
   },
   sheetHandle: {
     alignSelf: "center",
@@ -1513,7 +1825,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   sheetHeader: {
     alignItems: "center",
     flexDirection: "row",
+    gap: 12,
     justifyContent: "space-between",
+  },
+  sheetTitleWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   sheetEyebrow: {
     color: palette.textQuiet,
@@ -1525,6 +1842,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(23),
+    lineHeight: lh(23, 29),
     marginTop: 3,
   },
   noteInput: {
@@ -1536,20 +1854,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.body,
     fontSize: fs(14),
+    lineHeight: lh(14, 20),
+    maxHeight: 220,
     minHeight: 132,
     padding: 15,
   },
   sheetConfirm: {
     alignItems: "center",
-    backgroundColor: palette.text,
+    backgroundColor: palette.action,
+    borderCurve: "continuous",
     borderRadius: 15,
-    height: 52,
     justifyContent: "center",
+    minHeight: 52,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   sheetConfirmText: {
-    color: palette.canvas,
-    fontFamily: fonts.body,
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "800",
+    lineHeight: lh(13, 18),
   },
 });

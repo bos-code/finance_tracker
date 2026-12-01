@@ -4,10 +4,12 @@ import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef } from "react";
-import { Modal, Platform, StyleSheet, Text, View } from "react-native";
+import { Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withSequence,
@@ -38,6 +40,7 @@ export function SaveFeedback({
 }: SaveFeedbackProps) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
   const backdropOpacity = useSharedValue(0);
   const cardScale = useSharedValue(0.92);
   const cardOpacity = useSharedValue(0);
@@ -48,6 +51,13 @@ export function SaveFeedback({
   const textOpacity = useSharedValue(0);
   const textTranslateY = useSharedValue(8);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isDismissingRef = useRef(false);
+  const onDoneRef = useRef(onDone);
+
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
 
   const isSuccess = type === "success";
   const signalColor = isSuccess ? palette.income : palette.expense;
@@ -55,25 +65,61 @@ export function SaveFeedback({
     isSuccess && Boolean(primaryActionLabel) && Boolean(onPrimaryAction);
 
   const dismiss = useCallback(() => {
-    backdropOpacity.value = withTiming(0, { duration: 220 });
-    cardScale.value = withTiming(0.94, { duration: 220 });
-    cardOpacity.value = withTiming(0, { duration: 220 });
-    if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-    dismissTimerRef.current = setTimeout(onDone, 240);
-  }, [backdropOpacity, cardOpacity, cardScale, onDone]);
+    if (isDismissingRef.current) return;
+    isDismissingRef.current = true;
+
+    if (autoExitTimerRef.current) {
+      clearTimeout(autoExitTimerRef.current);
+      autoExitTimerRef.current = null;
+    }
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+
+    if (reduceMotion) {
+      backdropOpacity.set(withTiming(0, { duration: 120 }));
+      cardOpacity.set(withTiming(0, { duration: 120 }));
+      dismissTimerRef.current = setTimeout(() => {
+        dismissTimerRef.current = null;
+        onDoneRef.current();
+      }, 130);
+      return;
+    }
+
+    backdropOpacity.set(withTiming(0, { duration: 220 }));
+    cardScale.set(withTiming(0.94, { duration: 220 }));
+    cardOpacity.set(withTiming(0, { duration: 220 }));
+    dismissTimerRef.current = setTimeout(() => {
+      dismissTimerRef.current = null;
+      onDoneRef.current();
+    }, 240);
+  }, [backdropOpacity, cardOpacity, cardScale, reduceMotion]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      isDismissingRef.current = false;
+      if (autoExitTimerRef.current) {
+        clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
+      return;
+    }
 
-    backdropOpacity.value = 0;
-    cardScale.value = 0.92;
-    cardOpacity.value = 0;
-    iconScale.value = 0;
-    iconRotate.value = 0;
-    rippleScale.value = 0.25;
-    rippleOpacity.value = 0.58;
-    textOpacity.value = 0;
-    textTranslateY.value = 8;
+    isDismissingRef.current = false;
+    cancelAnimation(backdropOpacity);
+    cancelAnimation(cardScale);
+    cancelAnimation(cardOpacity);
+    cancelAnimation(iconScale);
+    cancelAnimation(iconRotate);
+    cancelAnimation(rippleScale);
+    cancelAnimation(rippleOpacity);
+    cancelAnimation(textOpacity);
+    cancelAnimation(textTranslateY);
 
     if (Platform.OS === "ios") {
       void Haptics.notificationAsync(
@@ -83,48 +129,92 @@ export function SaveFeedback({
       );
     }
 
-    backdropOpacity.value = withTiming(1, {
-      duration: 180,
-      easing: Easing.out(Easing.ease),
-    });
-    cardOpacity.value = withTiming(1, { duration: 220 });
-    cardScale.value = withSpring(1, { damping: 17, stiffness: 210 });
-    iconScale.value = withDelay(
-      90,
-      withSpring(1, { damping: 11, stiffness: 260 }),
-    );
-    rippleScale.value = withDelay(
-      100,
-      withTiming(2.25, {
-        duration: 760,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-    rippleOpacity.value = withDelay(100, withTiming(0, { duration: 760 }));
+    if (reduceMotion) {
+      backdropOpacity.set(0);
+      cardOpacity.set(0);
+      cardScale.set(1);
+      iconScale.set(1);
+      iconRotate.set(0);
+      rippleScale.set(1);
+      rippleOpacity.set(0);
+      textOpacity.set(0);
+      textTranslateY.set(0);
 
-    if (!isSuccess) {
-      iconRotate.value = withDelay(
-        170,
-        withSequence(
-          withTiming(-10, { duration: 65 }),
-          withTiming(10, { duration: 80 }),
-          withTiming(-6, { duration: 70 }),
-          withTiming(0, { duration: 70 }),
+      backdropOpacity.set(withTiming(1, { duration: 140 }));
+      cardOpacity.set(withTiming(1, { duration: 160 }));
+      textOpacity.set(withTiming(1, { duration: 160 }));
+    } else {
+      backdropOpacity.set(0);
+      cardScale.set(0.92);
+      cardOpacity.set(0);
+      iconScale.set(0);
+      iconRotate.set(0);
+      rippleScale.set(0.25);
+      rippleOpacity.set(0.58);
+      textOpacity.set(0);
+      textTranslateY.set(8);
+
+      backdropOpacity.set(
+        withTiming(1, {
+          duration: 180,
+          easing: Easing.out(Easing.ease),
+        }),
+      );
+      cardOpacity.set(withTiming(1, { duration: 220 }));
+      cardScale.set(withSpring(1, { damping: 17, stiffness: 210 }));
+      iconScale.set(
+        withDelay(90, withSpring(1, { damping: 11, stiffness: 260 })),
+      );
+      rippleScale.set(
+        withDelay(
+          100,
+          withTiming(2.25, {
+            duration: 760,
+            easing: Easing.out(Easing.cubic),
+          }),
         ),
       );
+      rippleOpacity.set(withDelay(100, withTiming(0, { duration: 760 })));
+
+      if (!isSuccess) {
+        iconRotate.set(
+          withDelay(
+            170,
+            withSequence(
+              withTiming(-10, { duration: 65 }),
+              withTiming(10, { duration: 80 }),
+              withTiming(-6, { duration: 70 }),
+              withTiming(0, { duration: 70 }),
+            ),
+          ),
+        );
+      }
+
+      textOpacity.set(withDelay(210, withTiming(1, { duration: 220 })));
+      textTranslateY.set(withDelay(210, withSpring(0, { damping: 18 })));
     }
 
-    textOpacity.value = withDelay(210, withTiming(1, { duration: 220 }));
-    textTranslateY.value = withDelay(210, withSpring(0, { damping: 18 }));
-
     const shouldAutoDismiss = isSuccess && !hasPrimaryAction;
-    const autoExitTimer = shouldAutoDismiss
-      ? setTimeout(dismiss, 1550)
-      : null;
+    if (autoExitTimerRef.current) {
+      clearTimeout(autoExitTimerRef.current);
+      autoExitTimerRef.current = null;
+    }
+    if (shouldAutoDismiss) {
+      autoExitTimerRef.current = setTimeout(() => {
+        autoExitTimerRef.current = null;
+        dismiss();
+      }, 1550);
+    }
 
     return () => {
-      if (autoExitTimer) clearTimeout(autoExitTimer);
-      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+      if (autoExitTimerRef.current) {
+        clearTimeout(autoExitTimerRef.current);
+        autoExitTimerRef.current = null;
+      }
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
     };
   }, [
     backdropOpacity,
@@ -135,6 +225,7 @@ export function SaveFeedback({
     iconRotate,
     iconScale,
     isSuccess,
+    reduceMotion,
     rippleOpacity,
     rippleScale,
     textOpacity,
@@ -178,65 +269,71 @@ export function SaveFeedback({
           accessibilityRole="alert"
           style={[styles.card, cardStyle]}>
           <View style={[styles.edgeThread, { backgroundColor: signalColor }]} />
-          <Text style={styles.eyebrow}>
-            {isSuccess ? "LEDGER CONFIRMED" : "ACTION INTERRUPTED"}
-          </Text>
-
-          <View style={styles.iconFrame}>
-            <Animated.View
-              style={[
-                styles.ripple,
-                { borderColor: withAlpha(signalColor, 0.52) },
-                rippleStyle,
-              ]}
-            />
-            <Animated.View
-              style={[
-                styles.icon,
-                {
-                  backgroundColor: withAlpha(signalColor, 0.08),
-                  borderColor: withAlpha(signalColor, 0.46),
-                },
-                iconStyle,
-              ]}>
-              <MaterialCommunityIcons
-                color={signalColor}
-                name={isSuccess ? "check" : "close"}
-                size={28}
-              />
-            </Animated.View>
-          </View>
-
-          <Animated.View style={[styles.copy, textStyle]}>
-            <Text style={styles.title}>
-              {title ?? (isSuccess ? "Entry recorded." : "Could not save.")}
+          <ScrollView
+            bounces={false}
+            contentContainerStyle={styles.cardScrollContent}
+            showsVerticalScrollIndicator={false}
+            style={styles.cardScroll}>
+            <Text style={styles.eyebrow}>
+              {isSuccess ? "LEDGER CONFIRMED" : "ACTION INTERRUPTED"}
             </Text>
-            {message ? <Text style={styles.message}>{message}</Text> : null}
-            <View style={styles.signalRule}>
-              <View
+
+            <View style={styles.iconFrame}>
+              <Animated.View
                 style={[
-                  styles.signalRuleColor,
-                  { backgroundColor: signalColor },
+                  styles.ripple,
+                  { borderColor: withAlpha(signalColor, 0.52) },
+                  rippleStyle,
                 ]}
               />
+              <Animated.View
+                style={[
+                  styles.icon,
+                  {
+                    backgroundColor: withAlpha(signalColor, 0.08),
+                    borderColor: withAlpha(signalColor, 0.46),
+                  },
+                  iconStyle,
+                ]}>
+                <MaterialCommunityIcons
+                  color={signalColor}
+                  name={isSuccess ? "check" : "close"}
+                  size={28}
+                />
+              </Animated.View>
             </View>
 
-            {hasPrimaryAction ? (
-              <View style={styles.actions}>
-                <ActionButton
-                  label={primaryActionLabel as string}
-                  onPress={() => onPrimaryAction?.()}
+            <Animated.View style={[styles.copy, textStyle]}>
+              <Text style={styles.title}>
+                {title ?? (isSuccess ? "Entry recorded." : "Could not save.")}
+              </Text>
+              {message ? <Text style={styles.message}>{message}</Text> : null}
+              <View style={styles.signalRule}>
+                <View
+                  style={[
+                    styles.signalRuleColor,
+                    { backgroundColor: signalColor },
+                  ]}
                 />
-                <ActionButton label="Done" onPress={dismiss} tone="quiet" />
               </View>
-            ) : !isSuccess ? (
-              <View style={styles.actions}>
-                <ActionButton label="Dismiss" onPress={dismiss} tone="quiet" />
-              </View>
-            ) : (
-              <Text style={styles.autoDismiss}>CLOSING AUTOMATICALLY</Text>
-            )}
-          </Animated.View>
+
+              {hasPrimaryAction ? (
+                <View style={styles.actions}>
+                  <ActionButton
+                    label={primaryActionLabel as string}
+                    onPress={() => onPrimaryAction?.()}
+                  />
+                  <ActionButton label="Done" onPress={dismiss} tone="quiet" />
+                </View>
+              ) : !isSuccess ? (
+                <View style={styles.actions}>
+                  <ActionButton label="Dismiss" onPress={dismiss} tone="quiet" />
+                </View>
+              ) : (
+                <Text style={styles.autoDismiss}>CLOSING AUTOMATICALLY</Text>
+              )}
+            </Animated.View>
+          </ScrollView>
         </Animated.View>
       </Animated.View>
     </Modal>
@@ -253,14 +350,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     padding: 24,
   },
   card: {
-    alignItems: "center",
     backgroundColor: palette.surface,
     borderColor: palette.lineStrong,
     borderRadius: 24,
     borderWidth: 1,
+    maxHeight: "88%",
     maxWidth: 330,
     overflow: "hidden",
-    padding: 28,
     position: "relative",
     shadowColor: palette.black,
     shadowOffset: { width: 0, height: 18 },
@@ -268,6 +364,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     shadowRadius: 36,
     width: "100%",
     elevation: 28,
+  },
+  cardScroll: {
+    width: "100%",
+  },
+  cardScrollContent: {
+    alignItems: "center",
+    padding: 28,
   },
   edgeThread: {
     bottom: 22,
@@ -310,6 +413,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.display,
     fontSize: fs(24),
     letterSpacing: -0.3,
+    lineHeight: lh(24, 30),
     textAlign: "center",
   },
   message: {

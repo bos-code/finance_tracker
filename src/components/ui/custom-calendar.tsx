@@ -2,7 +2,7 @@ import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Platform,
   StyleSheet,
@@ -12,6 +12,7 @@ import {
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
@@ -23,6 +24,7 @@ interface CustomCalendarProps {
 }
 
 type CalendarDay = {
+  date: Date;
   day: number;
   isCurrentMonth: boolean;
 };
@@ -30,25 +32,34 @@ type CalendarDay = {
 const DAYS_OF_WEEK = ["S", "M", "T", "W", "T", "F", "S"];
 
 function DayButton({
+  date,
   day,
   isCurrentMonth,
   isSelected,
   onPress,
 }: {
+  date: Date;
   day: number;
   isCurrentMonth: boolean;
   isSelected: boolean;
   onPress: () => void;
 }) {
   const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
   const scale = useSharedValue(1);
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
   }));
 
+  const fullDateLabel = date.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
   return (
     <Pressable
-      accessibilityLabel={`${day}${isSelected ? ", selected" : ""}`}
+      accessibilityLabel={`${fullDateLabel}${isSelected ? ", selected" : ""}`}
       accessibilityRole="button"
       accessibilityState={{ disabled: !isCurrentMonth, selected: isSelected }}
       disabled={!isCurrentMonth}
@@ -57,10 +68,16 @@ function DayButton({
         onPress();
       }}
       onPressIn={() => {
-        scale.value = withSpring(0.9, { damping: 16, stiffness: 260 });
+        if (!reduceMotion) {
+          scale.set(withSpring(0.9, { damping: 16, stiffness: 260 }));
+        }
       }}
       onPressOut={() => {
-        scale.value = withSpring(1, { damping: 16, stiffness: 260 });
+        if (!reduceMotion) {
+          scale.set(withSpring(1, { damping: 16, stiffness: 260 }));
+        } else {
+          scale.set(1);
+        }
       }}
       style={styles.dayPressable}>
       <Animated.View
@@ -72,6 +89,7 @@ function DayButton({
         ]}>
         {isSelected ? <View style={styles.selectedThread} /> : null}
         <Text
+          maxFontSizeMultiplier={1.35}
           style={[
             styles.dayText,
             !isCurrentMonth ? styles.dayTextOutside : null,
@@ -91,9 +109,18 @@ export function CustomCalendar({
 }: CustomCalendarProps) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const closeTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentMonth, setCurrentMonth] = useState(
     new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1),
   );
+
+  useEffect(() => {
+    return () => {
+      if (closeTimeoutRef.current !== null) {
+        clearTimeout(closeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const changeMonth = (offset: number) => {
     if (Platform.OS === "ios") {
@@ -114,19 +141,29 @@ export function CustomCalendar({
     const days: CalendarDay[] = [];
 
     for (let index = 0; index < firstDayOfMonth; index += 1) {
+      const day = daysInPreviousMonth - firstDayOfMonth + index + 1;
       days.push({
-        day: daysInPreviousMonth - firstDayOfMonth + index + 1,
+        date: new Date(year, month - 1, day),
+        day,
         isCurrentMonth: false,
       });
     }
 
     for (let day = 1; day <= daysInMonth; day += 1) {
-      days.push({ day, isCurrentMonth: true });
+      days.push({
+        date: new Date(year, month, day),
+        day,
+        isCurrentMonth: true,
+      });
     }
 
     const trailingDays = 42 - days.length;
     for (let day = 1; day <= trailingDays; day += 1) {
-      days.push({ day, isCurrentMonth: false });
+      days.push({
+        date: new Date(year, month + 1, day),
+        day,
+        isCurrentMonth: false,
+      });
     }
 
     return days;
@@ -140,7 +177,7 @@ export function CustomCalendar({
   return (
     <View style={styles.container}>
       <View style={styles.topline}>
-        <View>
+        <View style={styles.titleBlock}>
           <Text style={styles.eyebrow}>TRANSACTION DATE</Text>
           <Text style={styles.title}>{monthName}</Text>
         </View>
@@ -173,12 +210,33 @@ export function CustomCalendar({
               size={20}
             />
           </Pressable>
+          <Pressable
+            accessibilityLabel="Close calendar"
+            accessibilityRole="button"
+            onPress={onClose}
+            style={({ pressed }) => [
+              styles.navigationButton,
+              { opacity: pressed ? 0.55 : 1 },
+            ]}>
+            <MaterialCommunityIcons
+              color={palette.textMuted}
+              name="close"
+              size={20}
+            />
+          </Pressable>
         </View>
       </View>
 
-      <View style={styles.weekdays}>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.weekdays}>
         {DAYS_OF_WEEK.map((day, index) => (
-          <Text key={`${day}-${index}`} style={styles.weekday}>
+          <Text
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            key={`${day}-${index}`}
+            style={styles.weekday}>
             {day}
           </Text>
         ))}
@@ -195,18 +253,16 @@ export function CustomCalendar({
           return (
             <View key={`${item.day}-${index}`} style={styles.cell}>
               <DayButton
+                date={item.date}
                 day={item.day}
                 isCurrentMonth={item.isCurrentMonth}
                 isSelected={isSelected}
                 onPress={() => {
-                  onSelectDate(
-                    new Date(
-                      currentMonth.getFullYear(),
-                      currentMonth.getMonth(),
-                      item.day,
-                    ),
-                  );
-                  setTimeout(onClose, 180);
+                  onSelectDate(item.date);
+                  if (closeTimeoutRef.current !== null) {
+                    clearTimeout(closeTimeoutRef.current);
+                  }
+                  closeTimeoutRef.current = setTimeout(onClose, 180);
                 }}
               />
             </View>
@@ -246,6 +302,11 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     justifyContent: "space-between",
     paddingBottom: 16,
   },
+  titleBlock: {
+    flex: 1,
+    flexShrink: 1,
+    paddingRight: 8,
+  },
   eyebrow: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
@@ -258,15 +319,15 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     fontFamily: fonts.display,
     fontSize: fs(21),
   },
-  navigation: { flexDirection: "row", gap: 8 },
+  navigation: { flexDirection: "row", gap: 6 },
   navigationButton: {
     alignItems: "center",
     borderColor: palette.line,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
-    height: 38,
+    height: 48,
     justifyContent: "center",
-    width: 38,
+    width: 48,
   },
   weekdays: {
     flexDirection: "row",
@@ -288,33 +349,37 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     borderColor: "transparent",
     borderRadius: 12,
     borderWidth: 1,
-    height: 39,
     justifyContent: "center",
-    overflow: "hidden",
+    maxWidth: 46,
+    minHeight: 44,
+    paddingHorizontal: 2,
     position: "relative",
-    width: 39,
+    width: "92%",
   },
   dayOutside: { opacity: 0.26 },
   daySelected: {
-    backgroundColor: palette.text,
-    borderColor: palette.text,
+    backgroundColor: palette.action,
+    borderColor: palette.action,
   },
   selectedThread: {
-    backgroundColor: palette.signalViolet,
-    bottom: 0,
+    backgroundColor: withAlpha(palette.onAction, 0.72),
+    bottom: 2,
     height: 2,
-    left: 7,
+    left: 8,
     position: "absolute",
-    right: 7,
+    right: 8,
   },
   dayText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyMedium,
     fontSize: fs(12),
-    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   dayTextOutside: { color: palette.textQuiet },
-  dayTextSelected: { color: palette.onPrimary, fontWeight: "800" },
+  dayTextSelected: {
+    color: palette.onAction,
+    fontFamily: fonts.bodySemiBold,
+  },
   legend: {
     alignItems: "center",
     borderTopColor: palette.line,
@@ -331,6 +396,8 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
   },
   legendText: {
     color: withAlpha(palette.text, 0.38),
+    flex: 1,
+    flexShrink: 1,
     fontFamily: fonts.body,
     fontSize: fs(8),
   },

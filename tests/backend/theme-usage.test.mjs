@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 function walk(dir) {
   const files = [];
@@ -16,7 +17,7 @@ function walk(dir) {
 }
 
 const sourceFiles = walk(join(ROOT, "src")).map((file) => ({
-  path: relative(ROOT, file),
+  path: relative(ROOT, file).replaceAll("\\", "/"),
   text: readFileSync(file, "utf8"),
 }));
 const screens = sourceFiles.filter(

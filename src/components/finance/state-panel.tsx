@@ -1,7 +1,7 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 
 export function StatePanel({
@@ -17,10 +17,13 @@ export function StatePanel({
   onAction?: () => void;
   title: string;
 }) {
-  const { palette } = useTheme();
+  const { fontScale, palette } = useTheme();
   const styles = useStyles(createStyles);
+  const largeFont =
+    Math.max(fontScale, PixelRatio.getFontScale(), fontScale * PixelRatio.getFontScale()) >= 1.35;
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, largeFont ? styles.containerWrap : null]}>
       {loading ? (
         <ActivityIndicator color={palette.textMuted} size="small" />
       ) : (
@@ -51,39 +54,43 @@ export function StatePanel({
 
 const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
-  container: {
-    alignItems: "center",
-    borderColor: palette.line,
-    borderCurve: "continuous",
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 12,
-    minHeight: 92,
-    padding: 16,
-  },
-  copy: { flex: 1, gap: 4 },
-  title: {
-    color: palette.text,
-    fontFamily: fonts.body,
-    fontSize: fs(13),
-    fontWeight: "700",
-  },
-  description: {
-    color: palette.textQuiet,
-    fontFamily: fonts.body,
-    fontSize: fs(11),
-    lineHeight: lh(11, 16),
-  },
-  action: {
-    borderBottomColor: palette.textMuted,
-    borderBottomWidth: 1,
-    paddingBottom: 2,
-  },
-  actionText: {
-    color: palette.textMuted,
-    fontFamily: fonts.body,
-    fontSize: fs(11),
-    fontWeight: "700",
-  },
-});
+    container: {
+      alignItems: "center",
+      borderColor: palette.line,
+      borderCurve: "continuous",
+      borderRadius: 18,
+      borderWidth: 1,
+      flexDirection: "row",
+      gap: 12,
+      minHeight: 92,
+      padding: 16,
+    },
+    containerWrap: {
+      flexWrap: "wrap",
+    },
+    copy: { flex: 1, gap: 4, minWidth: 0 },
+    title: {
+      color: palette.text,
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(13),
+    },
+    description: {
+      color: palette.textQuiet,
+      fontFamily: fonts.body,
+      fontSize: fs(11),
+      lineHeight: lh(11, 16),
+    },
+    action: {
+      alignItems: "center",
+      justifyContent: "center",
+      minHeight: 48,
+      minWidth: 48,
+      paddingHorizontal: 10,
+    },
+    actionText: {
+      color: palette.textMuted,
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(11),
+      textDecorationLine: "underline",
+    },
+  });

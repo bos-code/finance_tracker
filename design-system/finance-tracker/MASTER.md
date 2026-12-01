@@ -1,139 +1,108 @@
-# Finance Tracker Design System — Obsidian Thread
+# Finance Tracker Design System — Signature Ocean
 
-**Status:** Binding frontend direction
-
-**Updated:** 2026-08-03
+**Status:** Binding frontend direction  
+**Updated:** 2026-11-28  
+**Default Theme:** `aqua-ocean` (Aqua Ocean, light-first) · **Default Font Set:** `signature-ocean`  
+**Token & Research Companion Docs:**
+- [`docs/ui/DESIGN_TOKENS.md`](../../docs/ui/DESIGN_TOKENS.md)
+- [`docs/ui/DESIGN_RESEARCH.md`](../../docs/ui/DESIGN_RESEARCH.md)
+- [`docs/ui/SKILLS_USED.md`](../../docs/ui/SKILLS_USED.md)
 
 ## Product character
 
-Finance Tracker is an executive personal ledger: mature, calm, architectural,
-and quietly alive. It must not look like a generic fintech dashboard, a toy,
-or a template full of interchangeable cards.
+Finance Tracker is a calm, editorial personal ledger: high-clarity, architectural, and quietly tactile. It replaces cold dark-only monochrome (`Obsidian Thread`) with **Aqua Ocean** as the signature default—ice-blue canvas, deep ocean structure, crisp aqua highlights, and seven user-selectable light/dark themes—without slipping into generic fintech gradients, bento card stacks, or toy gamification.
 
 ## Color rule
 
-Black, white, and graphite carry the interface. Extra color is a signal, never
-the body of the UI.
+Each theme separates **structural surfaces**, **primary action (`action`/`onAction`)**, **brief highlight accent (`accent`/`onAccent`, ≤10% of the viewport)**, **semantic financial cues (`income`, `expense`, `warning`, `info`)**, and **thin signal traces (`signalAmber`, `signalViolet`, `signalCyan`, `signalMoss`)**.
 
-| Role | Token | Value |
-|---|---|---|
-| Canvas | `canvas` | `#070707` |
-| Raised canvas | `canvasRaised` | `#0B0B0B` |
-| Surface | `surface` | `#111111` |
-| Raised surface | `surfaceRaised` | `#181818` |
-| Primary text | `text` | `#F2F2F0` |
-| Muted text | `textMuted` | `#A1A19D` |
-| Quiet text | `textQuiet` | `#6F6F6B` |
-| Line | `line` | `#292927` |
-| Strong line | `lineStrong` | `#40403C` |
+Default (`aqua-ocean` light) anchor tokens:
 
-### Signal colors
+| Role | Token | Light Value | Dark Value |
+|---|---|---|---|
+| Canvas | `canvas` | `#E5F0F8` | `#091826` |
+| Raised canvas | `canvasRaised` | `#EDF5FB` | `#0D2033` |
+| Surface | `surface` | `#F4F9FD` | `#102438` |
+| Raised surface | `surfaceRaised` | `#FFFFFF` | `#16314B` |
+| Pressed surface | `surfacePressed` | `#D7E6F3` | `#1B3B59` |
+| Navigation shell | `navigation` | `#F4F9FD` | `#0E2134` |
+| Primary text | `text` | `#0D2338` | `#EBF4FB` |
+| Muted / Quiet text | `textMuted` / `textQuiet` | `#315270` / `#446582` | `#B6D2EA` / `#96B9D6` |
+| Line / Strong line | `line` / `lineStrong` | `#C2D7E8` / `#6B8FAD` | `#234768` / `#5B8DB8` |
+| Primary CTA (`action` / `onAction`) | `action` / `onAction` | `#194B78` / `#F5FAFF` | `#2FD3A0` / `#06291F` |
+| Brief highlight (`accent` / `onAccent`) | `accent` / `onAccent` | `#2FD3A0` / `#06291F` | `#2FD3A0` / `#06291F` |
+| Income / Expense | `income` / `expense` | `#096D4D` / `#B52D24` | `#5CE6B9` / `#FF857D` |
+| Warning / Info | `warning` / `info` | `#8C5004` / `#194B78` | `#F5BD56` / `#7DC7FA` |
 
-Signal colors may appear only as:
+All 7 selectable themes (`aqua-ocean`, `bottle-bone`, `spring-plum`, `ink-mint` dark-led, `coastal-coral`, `mango-violet`, `cream-navy`) ship complete Light and Dark palettes verified by `tests/backend/theme.test.mjs`:
+- `text` meets **7.0:1** on every surface (`canvas`, `canvasRaised`, `surface`, `surfaceRaised`, `navigation`).
+- `textMuted`, `textQuiet`, and all 8 semantic/signal tokens meet **4.5:1** on every surface.
+- `onAction`/`action` and `onAccent`/`accent` meet **4.5:1**; `onPrimary`/`text` meets **7.0:1**; `lineStrong`/`surface` meets **3.0:1**.
 
-- one- or two-pixel thread lines
-- faded wave/orbit traces
-- short stripes and edge rails
-- hairline focus or selection borders
-- small nodes and connection points
-- income, expense, warning, and sync status marks
+### Signal & accent restraint
 
-They must not fill large cards, navigation chrome, page backgrounds, or primary
-buttons.
+- Signal colors (`signalAmber`, `signalViolet`, `signalCyan`, `signalMoss`) and `accent` appear only as 1–2px thread lines, edge rails, active orbit borders, status marks, and brief ~10% highlights.
+- Never flood whole dashboards, transaction feeds, or navigation chrome with saturated accent fills.
+- Components must read colors from `useTheme()` / `useStyles()`, never hardcoded hex strings or legacy `tailwind.config.js` literals.
 
-| Signal | Value | Purpose |
-|---|---|---|
-| Amber | `#D99A61` | warm trace / connection node |
-| Violet | `#8E82C9` | orbit / selection edge |
-| Cyan | `#63A6B3` | information / secondary trace |
-| Moss | `#7E9E78` | tertiary trace |
-| Income | `#78B68C` | positive financial meaning |
-| Expense | `#C77B70` | negative financial meaning |
+## Composition & Spacing
 
-## Composition
-
-- Prefer vertical rails, ledger rows, section rules, and strong whitespace.
-- Use one dominant work surface per view instead of a mosaic of cards.
-- Let financial figures own the hierarchy.
-- Use asymmetry deliberately, with a stable reading order.
-- Use one radius family: 10, 16, 24–28, and fully round only where structural.
-- Use borders before shadows. Elevation must be rare and quiet.
-- Background imagery, when introduced, must be monochrome, low-contrast, and
-  subordinate to data.
+- Prefer vertical rails, ledger rows, hairline section dividers (`line`), and calm whitespace over card mosaics.
+- Use the `4/8` spacing scale from `src/theme/tokens.ts`: `4, 8, 12, 16, 20, 24, 32, 40, 48`.
+- Use one continuous radius family (`tokens.ts` `radii`): `small: 10`, `medium: 14`, `large: 20`, `sheet: 26`, `round: 999`.
+- Use tonal elevation (`canvas` → `surface` → `surfaceRaised`) and `1px` borders before shadows. When shadows are necessary, pair iOS `shadow*` with static Android `elevation`.
 
 ## Typography
 
-- Display: editorial serif (`Georgia` / platform serif fallback).
-- Body: platform sans for legibility.
-- Ledger/numeric metadata: bundled `SpaceMono`.
-- Use uppercase monospaced labels sparingly for coordinates, status, periods,
-  and system information.
-- Never use typography as decoration at the cost of readable amounts.
+Default preset: **Signature Ocean** (`signature-ocean`, bundled statically in `src/assets/fonts/`):
+- **Display:** `BricolageGrotesque-Medium` (500), `BricolageGrotesque-SemiBold` (600, `display`), `BricolageGrotesque-Bold` (700)
+- **Body & Tabular Ledger:** `InstrumentSans-Regular` (400), `InstrumentSans-Medium` (500, `ledger`), `InstrumentSans-SemiBold` (600, `ledgerBold`), `InstrumentSans-Bold` (700), `InstrumentSans-Italic`
+- **Selective Editorial Italic:** `Newsreader-Italic` (greetings and key milestones only)
+- **User-Selectable Alternatives:** `clean` (Instrument Clean), `classic` (Editorial Classic), `readable` (`AtkinsonHyperlegible`), `mono` (`SpaceMono` ledger).
+- **Readability & Dynamic Type:** `readableSize()` enforces an `11px` floor; display text (`>= 18px` / `>= 24px`) scales more gently than body text via `scaleText()` and `scaleLineHeight()`.
 
 ## Navigation
 
-- Five destinations: Home, Ledger, Goals, Insights, Profile.
-- The selected destination uses a moving ivory orbit with a thin violet edge.
-- Text labels stay visible.
-- Touch targets are at least 44 points.
-- The orbit moves on transform only and snaps when reduced motion is enabled.
+- Five tab destinations: **Home**, **Ledger**, **Goals**, **Insights**, **Profile** (`src/navigation/bottom-tabs-navigator.tsx`).
+- Floating bar (`FloatingTabBar`) sits on `palette.navigation` with safe-area bottom padding, visible one-word labels, `48dp` minimum touch targets, and a moving orbit indicator (`transform` + `opacity` only, snapping immediately under reduced motion).
+- Tab transitions remain peer switches (no horizontal sliding between tabs).
 
-## Motion
+## Motion & Haptics
 
-- Motion serves feedback, orientation, or continuity.
-- One ambient signal-thread layer may move slowly on a screen when it does not
-  compete with data.
-- At most one additional functional motion element may run on the same view.
-- Use transform and opacity only for continuous animation.
-- Navigation motion is critically damped; finance UI does not bounce.
-- Respect reduced motion by stopping ambient loops and snapping navigation.
+Defined in `src/theme/tokens.ts` (`motion`) and governed by `<ReducedMotionConfig mode={ReduceMotion.System} />` (`src/app/_layout.tsx`):
+- **Press feedback:** `motion.press` (`90ms`), `motion.pressScale` (`0.97`), paired with opacity feedback on press-in (`src/components/ui/pressable.tsx`).
+- **Quick / Standard transitions:** `motion.quick` (`160ms`), `motion.standard` (`240ms`), strong `ease-out` (never `ease-in` on UI).
+- **Springs:** `motion.spring` (`{ dampingRatio: 1, duration: 280 }`) for crisp critically damped settles; `motion.springGentle` (`{ dampingRatio: 0.92, duration: 320 }`) and `motion.sheet` (`320ms`) for sheets/drawers.
+- **Physical entrances:** start from `scale(0.92–0.97)` + `opacity: 0`—never `scale(0)`.
+- **UI-thread only:** Reanimated 4 worklets / CSS transitions on `transform` and `opacity` only. Never `setState` on scroll/gesture frames, never `runOnJS` (use `scheduleOnRN`), never animate `BlurView` intensity or Android `elevation`.
+- **Haptics (`expo-haptics`):** `selectionAsync` for pickers/segments/tabs, `impactAsync` (`Light`/`Medium`) for snaps/commits, `notificationAsync` (`Success`/`Error`) for outcomes; always paired with visual state and never fired on passive mount/scroll.
+- **Reduced motion:** stops `SignalThreads` ambient loops, snaps navigation orbit, drops translation/scale motion while retaining clarifying opacity/color state transitions.
 
 ## Component rules
 
-### Buttons
-
-- Primary: ivory fill, near-black text, 52–56 point height.
-- Secondary: graphite surface with a one-pixel line.
-- Destructive: monochrome body with a small expense-colored signal, not a large
-  red fill.
-- Every press has immediate visual and accessible feedback.
-
-### Ledger rows
-
-- Use horizontal structure, exact values, and one semantic edge mark.
-- Avoid oversized category tiles.
-- Pending, syncing, failed, and review states must be visible in text as well as
-  color.
-
-### Forms and sheets
-
-- Keep labels visible.
-- Use a single work surface with internal rules.
-- Bottom sheets share the graphite palette and safe-area padding.
-- Errors are specific and recoverable.
+- **Touch targets:** minimum `48x48dp` (`touchTarget.min: 48`) with minimum `8dp` separation (`touchTarget.gap: 8`), using `hitSlop` on compact glyphs.
+- **Buttons:** primary CTA uses `palette.action` / `palette.onAction` (`minHeight: 52`); secondary uses `surface` / transparent with `lineStrong` border; destructive uses quiet surface + `palette.expense` text/signal.
+- **Ledger rows:** horizontal structure, leading 1px semantic signal, right-aligned tabular amounts, and explicit text labels for `CONFLICT`, `FAILED`, `LOCAL`, `QUEUED`, and `SYNCING`.
+- **Sheets & modals:** `FinanceSheet` / `ReceiptSheet` respect `useSafeAreaInsets()`, pixel-capped max height, explicit close affordance (`X` / Cancel), and keyboard avoidance.
+- **Icons:** `@expo/vector-icons` (`MaterialCommunityIcons`) only.
 
 ## Forbidden patterns
 
-- Default blue/indigo fintech gradients
-- Color-filled dashboard cards
-- Bento grids for core financial work
-- Excess glass, glow, blur, and floating shadows
-- Decorative chart loops or bouncing finance UI
-- Icon-only navigation without labels
-- Emoji as product icons
-- Dense rounded-chip clouds
-- Silent OCR/AI changes to confirmed data
-- Hidden offline, pending, or failed states
+- Generic indigo/violet (`#6366F1` / `#8B5CF6`) gradient templates
+- Card-stack mosaics or 40x40 pastel icon-chip rows
+- `scale(0)` entrances or `ease-in` UI triggers
+- Hardcoded hex colors in screens/components outside `src/theme/themes.ts`
+- Unconditional `entering` animations inside virtualized list items
+- Icon-only bottom navigation or emoji product icons
+- Silent OCR/AI edits to confirmed financial records or hidden offline/failed sync states
 
 ## Delivery checklist
 
-- [ ] Monochrome hierarchy remains legible with signal colors removed
-- [ ] Signal colors occupy only small traces or semantic marks
-- [ ] Text contrast meets WCAG AA
-- [ ] All controls have visible focus/pressed/selected states
-- [ ] All touch targets are at least 44 points
-- [ ] Reduced motion stops thread loops and snaps the orbit
-- [ ] No content is hidden behind the bottom navigator
-- [ ] Loading, empty, error, offline, syncing, and review states are reachable
-- [ ] Long histories use virtualized lists
-- [ ] TypeScript, lint, and production bundle checks pass
+- [ ] All 7 themes (Light & Dark) pass `tests/backend/theme.test.mjs` WCAG AA/AAA checks
+- [ ] Primary CTAs use `action`/`onAction` and brief highlights stay ≤10% using `accent`/`onAccent`
+- [ ] Typography loads bundled static `.ttf` weights pre-splash and honors `FONT_SCALES`
+- [ ] All interactive controls meet `48dp` min touch target and `8dp` gap
+- [ ] Motion uses `tokens.ts` constants on the UI thread with `ReduceMotion.System` support
+- [ ] Loading, empty, error, offline, syncing, and review states are explicit and accessible
+- [ ] Long lists are virtualized and no content sits obscured behind the bottom tab bar
+- [ ] TypeScript, lint (`pnpm lint`), and backend theme tests pass

@@ -6,7 +6,13 @@ import React, { useCallback, useMemo } from "react";
 import type { ReactNode } from "react";
 import { Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 type IconName = React.ComponentProps<typeof MaterialCommunityIcons>["name"];
 
@@ -70,6 +76,7 @@ function KeyButton({
 }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
   const scale = useSharedValue(1);
   const opacity = useSharedValue(1);
 
@@ -85,21 +92,51 @@ function KeyButton({
   const isActionKey = isBackspace || isBiometric;
 
   if (isEmpty) {
-    return <View style={[styles.keyContainer, isPinMode && styles.pinKeyContainer]} />;
+    return (
+      <View
+        importantForAccessibility="no"
+        style={[
+          styles.keyContainer,
+          isPinMode && styles.pinKeyContainer,
+          isPinMode
+            ? {
+                height: pinKeySize,
+                width: pinKeySize,
+              }
+            : undefined,
+        ]}
+      />
+    );
   }
+
+  const keyAccessibilityLabel = isBackspace
+    ? "Backspace"
+    : isBiometric
+      ? (biometricLabel ?? "Use biometrics")
+      : val === "."
+        ? "Decimal point"
+        : val;
 
   const handlePressIn = () => {
     if (Platform.OS === "ios") {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
 
-    scale.value = withSpring(isPinMode ? 0.95 : 0.92, { damping: 12 });
-    opacity.value = withTiming(0.82, { duration: 100 });
+    if (!reduceMotion) {
+      scale.set(withSpring(isPinMode ? 0.95 : 0.92, { damping: 12 }));
+    } else {
+      scale.set(1);
+    }
+    opacity.set(withTiming(0.82, { duration: 100 }));
   };
 
   const handlePressOut = () => {
-    scale.value = withSpring(1);
-    opacity.value = withTiming(1, { duration: 100 });
+    if (!reduceMotion) {
+      scale.set(withSpring(1));
+    } else {
+      scale.set(1);
+    }
+    opacity.set(withTiming(1, { duration: 100 }));
   };
 
   return (
@@ -115,7 +152,13 @@ function KeyButton({
           : undefined,
       ]}
     >
-      <Pressable onPress={() => onPress(val)} onPressIn={handlePressIn} onPressOut={handlePressOut} style={{ flex: 1 }}>
+      <Pressable
+        accessibilityLabel={keyAccessibilityLabel}
+        accessibilityRole="button"
+        onPress={() => onPress(val)}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        style={{ flex: 1 }}>
         <Animated.View
           style={[
             styles.key,
@@ -141,26 +184,32 @@ function KeyButton({
           {isBackspace ? (
             <View style={styles.pinActionContent}>
               <MaterialCommunityIcons name="backspace-outline" size={24} color={palette.textMuted} />
-              {isPinMode ? <Text style={styles.pinActionLabel}>Erase</Text> : null}
+              {isPinMode ? (
+                <Text maxFontSizeMultiplier={1.35} style={styles.pinActionLabel}>
+                  Erase
+                </Text>
+              ) : null}
             </View>
           ) : isBiometric ? (
             <View style={styles.pinActionContent}>
               <MaterialCommunityIcons name={biometricIconName ?? "fingerprint"} size={24} color={primaryColor} />
               {isPinMode ? (
-                <Text style={[styles.pinActionLabel, { color: primaryColor }]}>{getBiometricShortLabel(biometricLabel)}</Text>
+                <Text maxFontSizeMultiplier={1.35} style={[styles.pinActionLabel, { color: primaryColor }]}>
+                  {getBiometricShortLabel(biometricLabel)}
+                </Text>
               ) : null}
             </View>
           ) : (
             <Text
+              maxFontSizeMultiplier={1.35}
               style={[
                 styles.keyText,
-                isPinMode ? styles.pinKeyText : undefined,
                 isPinMode
                   ? {
-                      fontSize: pinKeySize >= 82 ? 30 : 27,
+                      fontSize: pinKeySize >= 82 ? 30 : pinKeySize <= 68 ? 24 : 27,
                     }
                   : undefined,
-                val === "." && { fontSize: 32, marginBottom: 8 },
+                val === "." && styles.decimalKeyText,
               ]}
             >
               {val}
@@ -193,9 +242,17 @@ export function UnifiedNumpad({
   const primary = palette.signalCyan;
   const isPinMode = mode === "pin";
   const isPinDrawer = isPinMode && pinPresentation === "drawer";
-  const { width } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
+  const isCompact = height < 760;
 
-  const pinKeySize = useMemo(() => Math.max(72, Math.min(86, Math.floor((width - 76) / 3))), [width]);
+  const pinKeySize = useMemo(() => {
+    const widthBased = Math.floor((width - 76) / 3);
+    if (height < 760) {
+      const heightCap = height < 680 ? 64 : 68;
+      return Math.max(60, Math.min(heightCap, widthBased));
+    }
+    return Math.max(72, Math.min(86, widthBased));
+  }, [height, width]);
 
   const handlePress = useCallback(
     (key: string) => {
@@ -228,9 +285,15 @@ export function UnifiedNumpad({
   const keysToUse = useMemo(() => (isPinMode ? PIN_KEYS : KEYS), [isPinMode]);
 
   return (
-    <View style={[styles.container, isPinMode && styles.pinContainer, isPinDrawer && styles.pinDrawerContainer]}>
+    <View
+      style={[
+        styles.container,
+        isPinMode && styles.pinContainer,
+        isPinDrawer && styles.pinDrawerContainer,
+        isPinDrawer && isCompact && styles.pinDrawerContainerCompact,
+      ]}>
       {isPinDrawer ? (
-        <View style={styles.pinDrawerHandleWrap}>
+        <View style={[styles.pinDrawerHandleWrap, isCompact && styles.pinDrawerHandleWrapCompact]}>
           <View style={styles.pinDrawerHandle} />
         </View>
       ) : null}
@@ -238,6 +301,7 @@ export function UnifiedNumpad({
       {onDone ? (
         <View style={styles.header}>
           <Pressable
+            accessibilityLabel="Done"
             accessibilityRole="button"
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -253,15 +317,39 @@ export function UnifiedNumpad({
       ) : null}
 
       {isPinMode && (title || subtitle) ? (
-        <View style={[styles.pinHeader, isPinDrawer && styles.pinDrawerHeader]}>
+        <View
+          style={[
+            styles.pinHeader,
+            isPinDrawer && styles.pinDrawerHeader,
+            isCompact && styles.pinHeaderCompact,
+            isPinDrawer && isCompact && styles.pinDrawerHeaderCompact,
+          ]}>
           {title ? <Text style={styles.pinHeaderTitle}>{title}</Text> : null}
           {subtitle ? <Text style={styles.pinHeaderSubtitle}>{subtitle}</Text> : null}
         </View>
       ) : null}
 
-      <View style={[styles.grid, isPinMode && styles.pinGrid, isPinDrawer && styles.pinDrawerGrid]}>
+      <View
+        style={[
+          styles.grid,
+          !isPinMode && bottomInset > 0
+            ? { paddingBottom: footer ? 12 : Math.max(bottomInset, 24) }
+            : !isPinMode && footer
+              ? { paddingBottom: 12 }
+              : undefined,
+          isPinMode && styles.pinGrid,
+          isPinMode && isCompact && styles.pinGridCompact,
+          isPinDrawer && styles.pinDrawerGrid,
+          isPinDrawer && isCompact && styles.pinDrawerGridCompact,
+        ]}>
         {keysToUse.map((row, index) => (
-          <View key={`row-${index}`} style={[styles.row, isPinMode && styles.pinRow]}>
+          <View
+            key={`row-${index}`}
+            style={[
+              styles.row,
+              isPinMode && styles.pinRow,
+              isPinMode && isCompact && styles.pinRowCompact,
+            ]}>
             {row.map((key, keyIndex) => {
               const val = key === "biometric" && !showBiometric ? "" : key;
               return (
@@ -286,17 +374,19 @@ export function UnifiedNumpad({
           style={[
             styles.pinFooter,
             isPinDrawer && styles.pinDrawerFooter,
-            bottomInset
+            isPinDrawer && isCompact && styles.pinDrawerFooterCompact,
+            !isPinMode && styles.amountFooter,
+            bottomInset > 0
               ? {
-                  paddingBottom: Math.max(bottomInset, isPinDrawer ? 14 : 0),
+                  paddingBottom: Math.max(bottomInset, isPinDrawer ? 14 : 16),
                 }
               : undefined,
           ]}
         >
           {footer}
         </View>
-      ) : isPinDrawer && bottomInset ? (
-        <View style={{ height: Math.max(bottomInset, 14) }} />
+      ) : isPinDrawer && bottomInset > 0 ? (
+        <View style={{ height: Math.max(bottomInset, isCompact ? 10 : 14) }} />
       ) : null}
     </View>
   );
@@ -304,8 +394,13 @@ export function UnifiedNumpad({
 
 const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
+  amountFooter: {
+    paddingHorizontal: 16,
+    paddingBottom: 20,
+  },
   amountKey: {
     borderRadius: 15,
+    minHeight: 60,
   },
   container: {
     backgroundColor: palette.surface,
@@ -315,15 +410,21 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderTopWidth: 1,
     paddingTop: 8,
   },
+  decimalKeyText: {
+    fontSize: 32,
+    includeFontPadding: false,
+    lineHeight: 34,
+    textAlign: "center",
+  },
   doneButton: {
+    justifyContent: "center",
+    minHeight: 48,
     paddingHorizontal: 12,
-    paddingVertical: 4,
   },
   doneText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(16),
-    fontWeight: "700",
   },
   grid: {
     paddingBottom: 24,
@@ -333,7 +434,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     justifyContent: "flex-end",
     paddingHorizontal: 24,
-    paddingVertical: 12,
+    paddingVertical: 4,
   },
   key: {
     alignItems: "center",
@@ -343,8 +444,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   keyContainer: {
     flex: 1,
-    height: 60,
     marginHorizontal: 6,
+    minHeight: 60,
   },
   keyShadow: {
     borderColor: palette.line,
@@ -354,11 +455,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.display,
     fontSize: fs(24),
-    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
   pinActionContent: {
     alignItems: "center",
-    gap: 4,
+    gap: 2,
     justifyContent: "center",
   },
   pinActionKey: {
@@ -368,9 +469,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   pinActionLabel: {
     color: palette.textQuiet,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(10),
-    fontWeight: "700",
     letterSpacing: 0.2,
   },
   pinContainer: {
@@ -393,13 +493,22 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     shadowRadius: 24,
     elevation: 18,
   },
+  pinDrawerContainerCompact: {
+    paddingTop: 8,
+  },
   pinDrawerFooter: {
     paddingHorizontal: 18,
     paddingTop: 8,
   },
+  pinDrawerFooterCompact: {
+    paddingTop: 4,
+  },
   pinDrawerGrid: {
     paddingBottom: 6,
     paddingHorizontal: 16,
+  },
+  pinDrawerGridCompact: {
+    paddingBottom: 2,
   },
   pinDrawerHandle: {
     backgroundColor: palette.lineStrong,
@@ -411,9 +520,15 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "center",
     paddingBottom: 10,
   },
+  pinDrawerHandleWrapCompact: {
+    paddingBottom: 6,
+  },
   pinDrawerHeader: {
     paddingBottom: 18,
     paddingHorizontal: 20,
+  },
+  pinDrawerHeaderCompact: {
+    paddingBottom: 10,
   },
   pinFooter: {
     gap: 10,
@@ -424,24 +539,29 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingBottom: 8,
     paddingHorizontal: 0,
   },
+  pinGridCompact: {
+    gap: 8,
+    paddingBottom: 4,
+  },
   pinHeader: {
     alignItems: "center",
     paddingBottom: 14,
     paddingHorizontal: 16,
   },
+  pinHeaderCompact: {
+    paddingBottom: 10,
+  },
   pinHeaderSubtitle: {
     color: palette.textQuiet,
     fontFamily: fonts.body,
     fontSize: fs(13),
-    fontWeight: "600",
     lineHeight: lh(13, 18),
     textAlign: "center",
   },
   pinHeaderTitle: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(14),
-    fontWeight: "800",
     marginBottom: 6,
     textAlign: "center",
   },
@@ -453,13 +573,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flex: 0,
     marginHorizontal: 0,
   },
-  pinKeyText: {
-    fontWeight: "800",
-  },
   pinRow: {
     gap: 12,
     justifyContent: "center",
     marginBottom: 0,
+  },
+  pinRowCompact: {
+    gap: 10,
   },
   row: {
     flexDirection: "row",

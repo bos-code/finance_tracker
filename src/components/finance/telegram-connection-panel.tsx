@@ -1,6 +1,7 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { ActionButton } from "@/components/finance/action-button";
 import { TELEGRAM_BOT_USERNAME, UI_PREVIEW_ENABLED } from "@/config/runtime";
+import { useOffline } from "@/context/offline-context";
 import {
   formatCountdown,
   linkCodeSecondsRemaining,
@@ -9,6 +10,8 @@ import {
 import { useTelegramConnection } from "@/hooks/use-telegram-connection";
 import { backendErrorMessage } from "@/services/backend/errors";
 import type { TelegramLinkCode } from "@/services/supabase/channel-service";
+import { withAlpha } from "@/theme/colors";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import {
@@ -33,6 +36,7 @@ function formatLinkedDate(iso: string) {
 export function TelegramConnectionPanel() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const { isOnline } = useOffline();
   const [linkCode, setLinkCode] = useState<TelegramLinkCode | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -54,12 +58,22 @@ export function TelegramConnectionPanel() {
 
   // The webhook creates the connection; polling notices it and we clear the
   // now-useless code.
+  const [didHapticForLinkId, setDidHapticForLinkId] = useState<string | null>(
+    null,
+  );
+  if (linked && linkCode) {
+    setLinkCode(null);
+  }
+
   useEffect(() => {
-    if (linked && linkCode) {
-      setLinkCode(null);
+    if (linked && linked.id !== didHapticForLinkId) {
+      const timer = setTimeout(() => {
+        setDidHapticForLinkId(linked.id);
+      }, 0);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      return () => clearTimeout(timer);
     }
-  }, [linked, linkCode]);
+  }, [didHapticForLinkId, linked]);
 
   const generate = async () => {
     try {
@@ -107,6 +121,19 @@ export function TelegramConnectionPanel() {
     );
   };
 
+  const offlineNotice = !isOnline ? (
+    <View style={styles.offlineBanner}>
+      <MaterialCommunityIcons
+        color={palette.signalAmber}
+        name="cloud-off-outline"
+        size={18}
+      />
+      <Text style={styles.offlineText}>
+        Offline — Telegram status and link codes require an internet connection.
+      </Text>
+    </View>
+  ) : null;
+
   if (connection.isLoading) {
     return (
       <View style={styles.centered}>
@@ -118,6 +145,7 @@ export function TelegramConnectionPanel() {
   if (connection.isError) {
     return (
       <View style={styles.block}>
+        {offlineNotice}
         <Text style={styles.title}>Telegram status unavailable</Text>
         <Text style={styles.body}>{backendErrorMessage(connection.error)}</Text>
         <ActionButton
@@ -132,6 +160,7 @@ export function TelegramConnectionPanel() {
   if (linked) {
     return (
       <View style={styles.block}>
+        {offlineNotice}
         <View style={styles.statusRow}>
           <View style={[styles.signal, { backgroundColor: palette.income }]} />
           <View style={styles.statusCopy}>
@@ -160,6 +189,7 @@ export function TelegramConnectionPanel() {
 
   return (
     <View style={styles.block}>
+      {offlineNotice}
       <View style={styles.statusRow}>
         <View style={[styles.signal, { backgroundColor: palette.signalCyan }]} />
         <View style={styles.statusCopy}>
@@ -176,6 +206,9 @@ export function TelegramConnectionPanel() {
           <Text style={styles.codeCaption}>YOUR LINK CODE</Text>
           <Text
             accessibilityLabel={`Link code ${linkCode.code.replace("-", " ").split("").join(" ")}`}
+            adjustsFontSizeToFit
+            minimumFontScale={0.55}
+            numberOfLines={1}
             selectable
             style={styles.code}>
             {linkCode.code}
@@ -253,10 +286,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     color: palette.text,
     fontFamily: fonts.ledger,
     fontSize: fs(30),
-    letterSpacing: 4,
+    letterSpacing: 2,
   },
   codeBox: {
     borderColor: palette.lineStrong,
+    borderRadius: 14,
     borderWidth: 1,
     gap: 10,
     padding: 16,
@@ -267,10 +301,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(8),
   },
   command: {
-    backgroundColor: palette.surface,
+    backgroundColor: palette.surfaceRaised,
+    borderRadius: 8,
     color: palette.textMuted,
     fontFamily: fonts.ledger,
     fontSize: fs(12),
+    overflow: "hidden",
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
@@ -279,14 +315,32 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(9),
   },
+  offlineBanner: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.signalAmber, 0.1),
+    borderColor: withAlpha(palette.signalAmber, 0.3),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  offlineText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    lineHeight: lh(11, 16),
+    minWidth: 0,
+  },
   signal: { marginRight: 13, width: 1 },
-  statusCopy: { flex: 1, gap: 5 },
+  statusCopy: { flex: 1, gap: 5, minWidth: 0 },
   statusRow: { flexDirection: "row" },
   title: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "600",
   },
   warning: {
     color: palette.warning,

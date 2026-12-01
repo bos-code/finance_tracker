@@ -20,7 +20,6 @@ export function PeriodNavigator({
       <Pressable
         accessibilityLabel="Previous period"
         accessibilityRole="button"
-        hitSlop={8}
         onPress={onPrevious}
         style={({ pressed }) => [
           styles.button,
@@ -34,12 +33,17 @@ export function PeriodNavigator({
       </Pressable>
       <View style={styles.labelGroup}>
         <Text style={styles.overline}>PERIOD</Text>
-        <Text style={styles.label}>{label}</Text>
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          numberOfLines={1}
+          style={styles.label}>
+          {label}
+        </Text>
       </View>
       <Pressable
         accessibilityLabel="Next period"
         accessibilityRole="button"
-        hitSlop={8}
         onPress={onNext}
         style={({ pressed }) => [
           styles.button,
@@ -57,33 +61,40 @@ export function PeriodNavigator({
 
 const createStyles = ({ palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
-  container: {
-    alignItems: "center",
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    minHeight: 74,
-  },
-  button: {
-    alignItems: "center",
-    borderColor: palette.line,
-    borderRadius: 13,
-    borderWidth: 1,
-    height: 42,
-    justifyContent: "center",
-    width: 42,
-  },
-  labelGroup: { alignItems: "center", gap: 4 },
-  overline: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-    letterSpacing: 1.2,
-  },
-  label: {
-    color: palette.text,
-    fontFamily: fonts.display,
-    fontSize: fs(18),
-  },
-});
+    container: {
+      alignItems: "center",
+      borderBottomColor: palette.line,
+      borderBottomWidth: 1,
+      flexDirection: "row",
+      justifyContent: "space-between",
+      minHeight: 74,
+    },
+    button: {
+      alignItems: "center",
+      borderColor: palette.line,
+      borderRadius: 13,
+      borderWidth: 1,
+      justifyContent: "center",
+      minHeight: 48,
+      minWidth: 48,
+    },
+    labelGroup: {
+      alignItems: "center",
+      flex: 1,
+      gap: 4,
+      minWidth: 0,
+      paddingHorizontal: 8,
+    },
+    overline: {
+      color: palette.textQuiet,
+      fontFamily: fonts.ledger,
+      fontSize: fs(8),
+      letterSpacing: 1.2,
+    },
+    label: {
+      color: palette.text,
+      fontFamily: fonts.display,
+      fontSize: fs(18),
+      textAlign: "center",
+    },
+  });

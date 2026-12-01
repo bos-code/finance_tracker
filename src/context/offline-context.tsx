@@ -48,6 +48,7 @@ export const OfflineContext = createContext<OfflineContextValue | undefined>(
 
 export function OfflineProvider({ children }: PropsWithChildren) {
   const { user } = useAuth();
+  const userId = user?.uid ?? null;
   const { activeAccount, workspace } = useWorkspace();
   const { isOnline } = useNetwork();
   const [isSyncing, setIsSyncing] = useState(false);
@@ -57,34 +58,34 @@ export function OfflineProvider({ children }: PropsWithChildren) {
   const syncedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshPendingCount = useCallback(async () => {
-    if (!user?.uid) {
+    if (!userId) {
       setSummary(EMPTY_SUMMARY);
       return;
     }
     try {
-      setSummary(await getPendingSummary(user.uid));
+      setSummary(await getPendingSummary(userId));
     } catch (error) {
       console.warn("[offline] Could not read the local queue:", error);
     }
-  }, [user?.uid]);
+  }, [userId]);
 
   const runSync = useCallback(
     async (mode: "due" | "failed" | "force" = "due") => {
-      if (!isOnline || !user?.uid || !workspace || !activeAccount) return;
+      if (!isOnline || !userId || !workspace || !activeAccount) return;
       if (syncFlight.current) return syncFlight.current;
 
       const flight = (async () => {
         setIsSyncing(true);
         try {
-          await scopePendingOps(user.uid, {
+          await scopePendingOps(userId, {
             accountId: activeAccount.id,
             currencyCode: workspace.default_currency,
             workspaceId: workspace.id,
           });
           const result =
             mode === "failed"
-              ? await retryFailedOps(user.uid)
-              : await syncPendingOps(user.uid, mode === "force");
+              ? await retryFailedOps(userId)
+              : await syncPendingOps(userId, mode === "force");
           await refreshPendingCount();
           if (result.synced > 0) {
             setJustSynced(true);
@@ -112,7 +113,7 @@ export function OfflineProvider({ children }: PropsWithChildren) {
       activeAccount,
       isOnline,
       refreshPendingCount,
-      user?.uid,
+      userId,
       workspace,
     ],
   );
@@ -121,15 +122,21 @@ export function OfflineProvider({ children }: PropsWithChildren) {
   const syncNow = useCallback(() => runSync("force"), [runSync]);
 
   useEffect(() => {
-    void refreshPendingCount();
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void refreshPendingCount();
+    });
+    return () => {
+      active = false;
+    };
   }, [refreshPendingCount]);
 
   // Restores work after an app restart and drains it after every reconnection.
   useEffect(() => {
-    if (isOnline && user?.uid && workspace && activeAccount) {
+    if (isOnline && userId && workspace && activeAccount) {
       void runSync("due");
     }
-  }, [activeAccount, isOnline, runSync, user?.uid, workspace]);
+  }, [activeAccount, isOnline, runSync, userId, workspace]);
 
   // Due retries use persisted exponential backoff; this timer merely wakes the
   // queue and does not reset any retry metadata.

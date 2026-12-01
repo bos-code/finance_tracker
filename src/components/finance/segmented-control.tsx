@@ -36,6 +36,10 @@ export function SegmentedControl<T extends string>({
               { opacity: pressed ? 0.62 : 1 },
             ]}>
             <Text
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={1.35}
+              minimumFontScale={0.75}
+              numberOfLines={1}
               style={[
                 styles.label,
                 selected ? styles.labelSelected : null,
@@ -51,32 +55,32 @@ export function SegmentedControl<T extends string>({
 
 const createStyles = ({ palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
-  container: {
-    backgroundColor: palette.surface,
-    borderColor: palette.lineStrong,
-    borderRadius: 14,
-    borderWidth: 1,
-    flexDirection: "row",
-    gap: 4,
-    padding: 4,
-  },
-  option: {
-    alignItems: "center",
-    borderRadius: 10,
-    flex: 1,
-    justifyContent: "center",
-    minHeight: 44,
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-  },
-  // The chosen option is a solid block, so it is obvious which one is active.
-  optionSelected: { backgroundColor: palette.text },
-  label: {
-    color: palette.textMuted,
-    fontFamily: fonts.body,
-    fontSize: fs(14),
-    fontWeight: "700",
-    textAlign: "center",
-  },
-  labelSelected: { color: palette.onPrimary },
-});
+    container: {
+      backgroundColor: palette.surface,
+      borderColor: palette.lineStrong,
+      borderRadius: 14,
+      borderWidth: 1,
+      flexDirection: "row",
+      gap: 4,
+      padding: 4,
+    },
+    option: {
+      alignItems: "center",
+      borderRadius: 10,
+      flex: 1,
+      justifyContent: "center",
+      minHeight: 48,
+      minWidth: 0,
+      paddingHorizontal: 8,
+      paddingVertical: 8,
+    },
+    // The chosen option is a solid block, so it is obvious which one is active.
+    optionSelected: { backgroundColor: palette.action },
+    label: {
+      color: palette.textMuted,
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(14),
+      textAlign: "center",
+    },
+    labelSelected: { color: palette.onAction },
+  });

@@ -13,6 +13,7 @@ import {
   type TransactionDraftLifecycle,
 } from "@/contracts/backend";
 import type { TransactionDraftCorrections } from "@/features/drafts/draft-review";
+import { useOffline } from "@/context/offline-context";
 import { useAuth } from "@/hooks/use-auth";
 import {
   useCorrectTransactionDraft,
@@ -28,7 +29,9 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -169,6 +172,7 @@ export function DraftReviewScreen() {
   const styles = useStyles(createStyles);
   const { user } = useAuth();
   const { workspace } = useWorkspace();
+  const { isOnline } = useOffline();
   const workspaceId = workspace?.id ?? "";
   const [sourceText, setSourceText] = useState("");
   const [selectedDraft, setSelectedDraft] =
@@ -184,7 +188,10 @@ export function DraftReviewScreen() {
   const markReady = useMarkTransactionDraftPendingConfirmation();
   const deleteDraft = useDeleteTransactionDraft();
 
-  const drafts = draftsQuery.data ?? [];
+  const drafts = useMemo(
+    () => draftsQuery.data ?? [],
+    [draftsQuery.data],
+  );
   const reviewCount = useMemo(
     () => drafts.filter((draft) => draft.lifecycle === "needs_review").length,
     [drafts],
@@ -281,7 +288,16 @@ export function DraftReviewScreen() {
       <SignalThreads intensity="quiet" />
       <ScrollView
         contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            colors={[palette.textMuted]}
+            onRefresh={() => void draftsQuery.refetch()}
+            refreshing={draftsQuery.isRefetching}
+            tintColor={palette.textMuted}
+          />
+        }
         showsVerticalScrollIndicator={false}>
         <Pressable
           accessibilityLabel="Return to profile"
@@ -305,6 +321,20 @@ export function DraftReviewScreen() {
           eyebrow="REVIEW / DRAFTS"
           title="Transaction drafts"
         />
+
+        {!isOnline ? (
+          <View style={styles.offlineBanner}>
+            <MaterialCommunityIcons
+              color={palette.signalAmber}
+              name="cloud-off-outline"
+              size={18}
+            />
+            <Text style={styles.offlineText}>
+              Offline — you can review loaded drafts, while parsing new text or
+              saving edits requires an internet connection.
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.summaryRail}>
           <View style={styles.summaryItem}>
@@ -359,7 +389,10 @@ export function DraftReviewScreen() {
             accessibilityRole="button"
             disabled={draftsQuery.isRefetching}
             onPress={() => void draftsQuery.refetch()}
-            style={({ pressed }) => ({ opacity: pressed ? 0.56 : 1 })}>
+            style={({ pressed }) => [
+              styles.refreshButton,
+              { opacity: pressed ? 0.56 : 1 },
+            ]}>
             <MaterialCommunityIcons
               color={palette.textMuted}
               name={draftsQuery.isRefetching ? "sync" : "refresh"}
@@ -370,6 +403,10 @@ export function DraftReviewScreen() {
 
         {draftsQuery.isLoading ? (
           <View style={styles.statePanel}>
+            <ActivityIndicator
+              color={palette.textMuted}
+              style={styles.loadingSpinner}
+            />
             <Text style={styles.stateTitle}>Loading review queue</Text>
             <Text style={styles.stateCopy}>
               Reading the current workspace drafts.
@@ -409,12 +446,19 @@ export function DraftReviewScreen() {
       </ScrollView>
 
       <FinanceSheet
-        description={selectedDraft?.original_text}
+        description="Verify and correct the extracted fields before marking this draft ready."
         onClose={closeDraft}
         title="Review extracted fields"
         visible={selectedDraft !== null}>
         {selectedDraft ? (
           <>
+            <View style={styles.sourceQuote}>
+              <Text style={styles.sourceQuoteLabel}>SOURCE TEXT</Text>
+              <Text selectable style={styles.sourceQuoteText}>
+                {selectedDraft.original_text}
+              </Text>
+            </View>
+
             <View style={styles.reviewStatus}>
               <View
                 style={[
@@ -569,14 +613,33 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flexDirection: "row",
     gap: 7,
-    minHeight: 38,
-    paddingHorizontal: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
   backLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
     letterSpacing: 0.8,
+  },
+  offlineBanner: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.signalAmber, 0.1),
+    borderColor: withAlpha(palette.signalAmber, 0.3),
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  offlineText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+    lineHeight: lh(11, 16),
+    minWidth: 0,
   },
   summaryRail: {
     alignItems: "center",
@@ -587,7 +650,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     padding: 16,
   },
-  summaryItem: { alignItems: "center", flex: 1, gap: 4 },
+  summaryItem: { alignItems: "center", flex: 1, gap: 4, minWidth: 0 },
   summaryValue: {
     color: palette.text,
     fontFamily: fonts.display,
@@ -611,10 +674,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   captureHeader: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   panelEyebrow: {
     color: palette.textMuted,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
     letterSpacing: 0.8,
@@ -649,6 +715,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(9),
     letterSpacing: 0.9,
   },
+  refreshButton: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+  },
   draftList: { gap: 12 },
   draftCard: {
     backgroundColor: palette.surface,
@@ -661,6 +733,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   draftTopline: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   statusGroup: { alignItems: "center", flexDirection: "row", gap: 7 },
@@ -672,6 +746,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   confidence: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.6,
@@ -692,10 +767,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   draftMeta: {
     color: palette.textQuiet,
+    flex: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.65,
+    marginRight: 8,
   },
+  loadingSpinner: { alignSelf: "flex-start" },
   statePanel: {
     backgroundColor: palette.surface,
     borderColor: palette.line,
@@ -715,6 +793,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(12),
     lineHeight: lh(12, 18),
   },
+  sourceQuote: {
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.line,
+    borderLeftColor: palette.signalCyan,
+    borderLeftWidth: 3,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 6,
+    padding: 14,
+  },
+  sourceQuoteLabel: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+    letterSpacing: 0.8,
+  },
+  sourceQuoteText: {
+    color: palette.text,
+    fontFamily: fonts.body,
+    fontSize: fs(13),
+    lineHeight: lh(13, 19),
+  },
   reviewStatus: {
     alignItems: "center",
     backgroundColor: palette.surfaceRaised,
@@ -726,12 +826,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     padding: 14,
   },
   reviewStatusDot: { borderRadius: 999, height: 9, width: 9 },
-  reviewStatusCopy: { flex: 1, gap: 3 },
+  reviewStatusCopy: { flex: 1, gap: 3, minWidth: 0 },
   reviewStatusTitle: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(13),
-    fontWeight: "700",
   },
   reviewStatusDescription: {
     color: palette.textQuiet,
@@ -758,7 +857,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderRadius: 12,
     borderWidth: 1,
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     justifyContent: "center",
   },
   typeButtonSelected: {
@@ -767,9 +866,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   typeButtonText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(12),
-    fontWeight: "700",
   },
   typeButtonTextSelected: { color: palette.onPrimary },
   fieldGrid: { gap: 18 },

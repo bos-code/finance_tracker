@@ -5,10 +5,13 @@ import { useAppLock } from "@/context/app-lock-context";
 import { useAuth } from "@/hooks/use-auth";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  PixelRatio,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -18,7 +21,7 @@ import { Pressable } from "@/components/ui/pressable";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 export function AppLockScreen() {
-  const { palette } = useTheme();
+  const { fontScale, palette } = useTheme();
   const styles = useStyles(createStyles);
   const {
     biometricLabel,
@@ -34,10 +37,12 @@ export function AppLockScreen() {
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [biometricPending, setBiometricPending] = useState(false);
-  const [autoPrompted, setAutoPrompted] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const autoPromptedRef = useRef(false);
 
   const canUseBiometrics = useBiometrics && isBiometricsSupported;
-  const compact = height < 760;
+  const compact =
+    height < 760 || PixelRatio.getFontScale() >= 1.35 || fontScale >= 1.3;
   const biometricIcon = useMemo(
     () =>
       biometricLabel.toLocaleLowerCase().includes("face")
@@ -47,30 +52,50 @@ export function AppLockScreen() {
   );
 
   const triggerBiometricUnlock = useCallback(async () => {
-    if (!canUseBiometrics || biometricPending) return;
+    if (!canUseBiometrics || biometricPending || isUnlocking) return;
     setBiometricPending(true);
+    setError(null);
     try {
-      await biometricUnlock();
+      const unlocked = await biometricUnlock();
+      if (!unlocked) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        setError(
+          `${biometricLabel} was canceled or unavailable. Enter your PIN to unlock.`,
+        );
+      }
     } finally {
       setBiometricPending(false);
     }
-  }, [biometricPending, biometricUnlock, canUseBiometrics]);
+  }, [
+    biometricLabel,
+    biometricPending,
+    biometricUnlock,
+    canUseBiometrics,
+    isUnlocking,
+  ]);
 
   useEffect(() => {
-    if (!canUseBiometrics || autoPrompted) return;
-    setAutoPrompted(true);
+    if (!canUseBiometrics || autoPromptedRef.current) return;
+    autoPromptedRef.current = true;
     void triggerBiometricUnlock();
-  }, [autoPrompted, canUseBiometrics, triggerBiometricUnlock]);
+  }, [canUseBiometrics, triggerBiometricUnlock]);
 
   const handleChange = async (value: string) => {
+    if (isUnlocking || biometricPending) return;
     const digits = value.replace(/[^0-9]/g, "").slice(0, 4);
     setPin(digits);
     setError(null);
     if (digits.length !== 4) return;
-    const unlocked = await unlock(digits);
-    if (!unlocked) {
-      setError("Incorrect PIN. Try again.");
-      setPin("");
+    setIsUnlocking(true);
+    try {
+      const unlocked = await unlock(digits);
+      if (!unlocked) {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        setError("Incorrect PIN. Try again.");
+        setPin("");
+      }
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -92,7 +117,14 @@ export function AppLockScreen() {
     <SafeAreaView edges={["top"]} style={styles.safeArea}>
       <SignalThreads intensity="visible" />
       <View style={styles.container}>
-        <View style={[styles.intro, compact ? styles.introCompact : null]}>
+        <ScrollView
+          bounces={false}
+          contentContainerStyle={[
+            styles.intro,
+            compact ? styles.introCompact : null,
+          ]}
+          showsVerticalScrollIndicator={false}
+          style={styles.introScroll}>
           <View style={styles.topline}>
             <View style={styles.brandMark}>
               <MaterialCommunityIcons
@@ -176,10 +208,14 @@ export function AppLockScreen() {
             </Text>
           </View>
 
-          {canUseBiometrics ? (
+          {canUseBiometrics && !compact ? (
             <Pressable
               accessibilityRole="button"
-              disabled={biometricPending}
+              accessibilityState={{
+                busy: biometricPending,
+                disabled: biometricPending || isUnlocking,
+              }}
+              disabled={biometricPending || isUnlocking}
               onPress={() => void triggerBiometricUnlock()}
               style={({ pressed }) => [
                 styles.biometricButton,
@@ -199,7 +235,7 @@ export function AppLockScreen() {
               )}
             </Pressable>
           ) : null}
-        </View>
+        </ScrollView>
 
         <UnifiedNumpad
           biometricIconName={biometricIcon}
@@ -245,9 +281,10 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   safeArea: { backgroundColor: palette.canvas, flex: 1 },
   container: { flex: 1 },
+  introScroll: { flex: 1 },
   intro: {
     alignSelf: "center",
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
     maxWidth: 520,
     paddingHorizontal: 22,
@@ -361,14 +398,13 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     gap: 8,
     marginTop: 13,
-    minHeight: 40,
+    minHeight: 48,
     paddingHorizontal: 14,
   },
   biometricText: {
     color: palette.textMuted,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(10),
-    fontWeight: "700",
   },
   footer: { gap: 8 },
   signOutButton: {
@@ -379,13 +415,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexDirection: "row",
     gap: 8,
     justifyContent: "center",
-    minHeight: 44,
+    minHeight: 48,
   },
   signOutText: {
     color: palette.expense,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(10),
-    fontWeight: "700",
   },
   footerCopy: {
     color: palette.textQuiet,

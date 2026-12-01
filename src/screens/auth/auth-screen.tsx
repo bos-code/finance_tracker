@@ -12,7 +12,7 @@ import { isValidEmail } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { type ComponentRef, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   ScrollView,
@@ -84,7 +84,13 @@ function VisibilityButton({
       accessibilityRole="button"
       hitSlop={8}
       onPress={onPress}
-      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1, padding: 6 })}>
+      style={({ pressed }) => ({
+        alignItems: "center",
+        justifyContent: "center",
+        minHeight: 48,
+        minWidth: 48,
+        opacity: pressed ? 0.5 : 1,
+      })}>
       <MaterialCommunityIcons
         color={palette.textMuted}
         name={visible ? "eye-off-outline" : "eye-outline"}
@@ -114,11 +120,12 @@ export function AuthScreen() {
   );
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const emailRef = useRef<TextInput | null>(null);
-  const passwordRef = useRef<TextInput | null>(null);
-  const confirmPasswordRef = useRef<TextInput | null>(null);
+  const emailRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const confirmPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const chooseMode = (nextMode: Mode) => {
+    if (isSubmitting || nextMode === mode) return;
     setMode(nextMode);
     setErrors({});
     setSubmitError(null);
@@ -230,24 +237,16 @@ export function AuthScreen() {
       }
       eyebrow={mode === "signIn" ? "SIGN IN" : "NEW ACCOUNT"}
       title={mode === "signIn" ? "Welcome back." : "Create your account."}>
-      <SegmentedControl
-        accessibilityLabel="Account action"
-        onChange={chooseMode}
-        options={MODE_OPTIONS}
-        value={mode}
-      />
-
-      {submitError ? (
-        <View accessibilityRole="alert" style={styles.errorPanel}>
-          <View style={styles.errorSignal} />
-          <MaterialCommunityIcons
-            color={palette.expense}
-            name="alert-circle-outline"
-            size={17}
-          />
-          <Text style={styles.errorText}>{submitError}</Text>
-        </View>
-      ) : null}
+      <View
+        pointerEvents={isSubmitting ? "none" : "auto"}
+        style={isSubmitting ? styles.modeControlDisabled : null}>
+        <SegmentedControl
+          accessibilityLabel="Account action"
+          onChange={chooseMode}
+          options={MODE_OPTIONS}
+          value={mode}
+        />
+      </View>
 
       {mode === "signUp" ? (
         <>
@@ -348,7 +347,9 @@ export function AuthScreen() {
           if (mode === "signUp") confirmPasswordRef.current?.focus();
           else void submit();
         }}
-        placeholder="At least 8 characters"
+        placeholder={
+          mode === "signIn" ? "Enter your password" : "At least 8 characters"
+        }
         returnKeyType={mode === "signUp" ? "next" : "done"}
         secureTextEntry={!passwordVisible}
         textContentType={mode === "signUp" ? "newPassword" : "password"}
@@ -365,10 +366,12 @@ export function AuthScreen() {
         <Pressable
           accessibilityLabel="Forgot password"
           accessibilityRole="button"
+          accessibilityState={{ disabled: isSubmitting }}
+          disabled={isSubmitting}
           onPress={() => router.push(ROUTES.FORGOT_PASSWORD as never)}
           style={({ pressed }) => [
             styles.forgotButton,
-            { opacity: pressed ? 0.56 : 1 },
+            { opacity: isSubmitting ? 0.45 : pressed ? 0.56 : 1 },
           ]}>
           <Text style={styles.forgotText}>Forgot password?</Text>
         </Pressable>
@@ -404,6 +407,18 @@ export function AuthScreen() {
         />
       )}
 
+      {submitError ? (
+        <View accessibilityRole="alert" style={styles.errorPanel}>
+          <View style={styles.errorSignal} />
+          <MaterialCommunityIcons
+            color={palette.expense}
+            name="alert-circle-outline"
+            size={17}
+          />
+          <Text style={styles.errorText}>{submitError}</Text>
+        </View>
+      ) : null}
+
       <ActionButton
         label={mode === "signIn" ? "Sign in" : "Create account"}
         loading={isSubmitting}
@@ -412,10 +427,12 @@ export function AuthScreen() {
 
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: isSubmitting }}
+        disabled={isSubmitting}
         onPress={() => chooseMode(mode === "signIn" ? "signUp" : "signIn")}
         style={({ pressed }) => [
           styles.switchButton,
-          { opacity: pressed ? 0.56 : 1 },
+          { opacity: isSubmitting ? 0.45 : pressed ? 0.56 : 1 },
         ]}>
         <Text style={styles.switchText}>
           {mode === "signIn" ? "New here? " : "Already have an account? "}
@@ -438,6 +455,9 @@ export function AuthScreen() {
 
 const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
+  modeControlDisabled: {
+    opacity: 0.55,
+  },
   currencyPanel: {
     borderColor: palette.line,
     borderWidth: 1,
@@ -447,6 +467,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   currencyHeading: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
     justifyContent: "space-between",
   },
   currencyLabel: {
@@ -466,7 +488,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderColor: palette.lineStrong,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 44,
+    minHeight: 48,
     minWidth: 54,
     paddingHorizontal: 12,
     paddingVertical: 9,
@@ -518,15 +540,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   forgotButton: {
     alignSelf: "flex-end",
     justifyContent: "center",
-    marginTop: -8,
-    minHeight: 44,
+    marginTop: -4,
+    minHeight: 48,
     paddingHorizontal: 4,
   },
   forgotText: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodyBold,
     fontSize: fs(14),
-    fontWeight: "700",
     textDecorationLine: "underline",
   },
   switchButton: {
@@ -542,7 +563,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   switchTextStrong: {
     color: palette.text,
-    fontWeight: "700",
+    fontFamily: fonts.bodyBold,
     textDecorationLine: "underline",
   },
   securityNote: {

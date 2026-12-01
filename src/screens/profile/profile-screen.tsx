@@ -1,5 +1,5 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
-import { THEMES } from "@/theme/themes";
+import { DEFAULT_THEME_ID, THEMES } from "@/theme/themes";
 import { useAppearanceStore } from "@/store/use-appearance-store";
 import { AppLockSettingsPanel } from "@/components/auth/app-lock-settings-panel";
 import { ActionButton } from "@/components/finance/action-button";
@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 import {
   Alert,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -31,6 +32,7 @@ import {
   View,
 } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ProfileSheet =
   | "name"
@@ -210,12 +212,14 @@ function ReadinessRow({
 export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const insets = useSafeAreaInsets();
   const { signOut, updateName, user } = useAuth();
   const currency = useAppStore((state) => state.currency);
   const {
     activeAccount,
     errorCode: workspaceError,
     isLoading: workspaceLoading,
+    refresh: refreshWorkspace,
     setBaseCurrency,
     workspace,
   } = useWorkspace();
@@ -230,6 +234,8 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   const telegramLinked = Boolean(telegramStatus.data);
 
   const themeId = useAppearanceStore((state) => state.themeId);
+  const currentTheme = THEMES[themeId] ?? THEMES[DEFAULT_THEME_ID];
+  const [refreshing, setRefreshing] = useState(false);
   const [activeSheet, setActiveSheet] = useState<ProfileSheet>("none");
   const [nameInput, setNameInput] = useState(user?.fullName ?? "");
   const [nameSaving, setNameSaving] = useState(false);
@@ -263,6 +269,15 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   );
 
   const closeSheet = useCallback(() => setActiveSheet("none"), []);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([refreshWorkspace(), telegramStatus.refetch()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshWorkspace, telegramStatus]);
 
   const saveName = async () => {
     const trimmed = nameInput.trim();
@@ -325,8 +340,19 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
     <Screen backgroundColor={palette.canvas} className="px-0">
       <SignalThreads intensity="quiet" />
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 116 + insets.bottom },
+        ]}
         contentInsetAdjustmentBehavior="automatic"
+        refreshControl={
+          <RefreshControl
+            colors={[palette.textMuted]}
+            onRefresh={() => void handleRefresh()}
+            refreshing={refreshing}
+            tintColor={palette.textMuted}
+          />
+        }
         showsVerticalScrollIndicator={false}>
         <PageHeading
           description="Control the personal workspace, regional defaults, connections, and protection around your financial record."
@@ -346,7 +372,10 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
               accessibilityLabel="Edit name"
               accessibilityRole="button"
               onPress={() => openSheet("name")}
-              style={({ pressed }) => ({ opacity: pressed ? 0.58 : 1 })}>
+              style={({ pressed }) => [
+                styles.editNameButton,
+                { opacity: pressed ? 0.58 : 1 },
+              ]}>
               <View style={styles.nameRow}>
                 <Text style={styles.displayName}>{displayName}</Text>
                 <MaterialCommunityIcons
@@ -413,7 +442,7 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             label="Appearance"
             onPress={() => openSheet("appearance")}
             signal={palette.signalViolet}
-            value={THEMES[themeId].label}
+            value={currentTheme.label}
           />
         </SettingsSection>
 
@@ -427,9 +456,11 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             value={
               telegramStatus.isLoading
                 ? "…"
-                : telegramLinked
-                  ? "Connected"
-                  : "Not linked"
+                : telegramStatus.isError
+                  ? "Unavailable"
+                  : telegramLinked
+                    ? "Connected"
+                    : "Not linked"
             }
           />
         </SettingsSection>
@@ -474,7 +505,7 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
         <View style={styles.footer}>
           <View style={styles.footerRule} />
           <Text style={styles.footerText}>
-            FINANCE TRACKER / {appVersion} / OBSIDIAN THREAD
+            {`FINANCE TRACKER / v${appVersion} / ${currentTheme.label.toLocaleUpperCase()} · BY JOHNDERA`}
           </Text>
         </View>
       </ScrollView>
@@ -645,7 +676,6 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   content: {
     alignSelf: "center",
     maxWidth: 720,
-    paddingBottom: 150,
     paddingHorizontal: 20,
     width: "100%",
   },
@@ -681,10 +711,12 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.display,
     fontSize: fs(24),
   },
-  identityCopy: { flex: 1, gap: 6 },
+  identityCopy: { flex: 1, gap: 6, minWidth: 0 },
+  editNameButton: { justifyContent: "center", minHeight: 48 },
   nameRow: { alignItems: "center", flexDirection: "row", gap: 8 },
   displayName: {
     color: palette.text,
+    flexShrink: 1,
     fontFamily: fonts.display,
     fontSize: fs(24),
   },
@@ -697,6 +729,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   workspaceTopline: {
     alignItems: "center",
     flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
     justifyContent: "space-between",
   },
   workspaceEyebrow: {
@@ -727,7 +761,8 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   workspaceMeta: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 10,
+    flexWrap: "wrap",
+    gap: 8,
     marginTop: 16,
   },
   workspaceMetaText: {
@@ -758,6 +793,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 78,
+    paddingVertical: 12,
     position: "relative",
   },
   settingSignal: { height: 30, marginRight: 12, width: 1 },
@@ -771,12 +807,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     marginRight: 12,
     width: 38,
   },
-  settingCopy: { flex: 1, gap: 4, marginRight: 10 },
+  settingCopy: { flex: 1, gap: 4, marginRight: 10, minWidth: 0 },
   settingLabel: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
-    fontWeight: "600",
   },
   settingLabelDanger: { color: palette.expense },
   settingDescription: {
@@ -790,7 +825,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(8),
     marginRight: 6,
-    maxWidth: 92,
+    maxWidth: "40%",
     textAlign: "right",
   },
   footer: { alignItems: "center", gap: 12, marginTop: 32 },
@@ -800,6 +835,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.45,
+    textAlign: "center",
   },
   currencyList: { borderTopColor: palette.line, borderTopWidth: 1 },
   currencyRow: {
@@ -808,23 +844,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 64,
+    paddingVertical: 12,
   },
   currencySymbol: {
     alignItems: "center",
     borderColor: palette.line,
     borderRadius: 11,
     borderWidth: 1,
-    height: 36,
     justifyContent: "center",
     marginRight: 12,
-    width: 36,
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 6,
   },
   currencySymbolText: {
     color: palette.textMuted,
     fontFamily: fonts.display,
     fontSize: fs(16),
   },
-  currencyCopy: { flex: 1, gap: 4 },
+  currencyCopy: { flex: 1, gap: 4, minWidth: 0 },
   currencyCode: {
     color: palette.text,
     fontFamily: fonts.ledger,
@@ -845,14 +883,14 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderBottomWidth: 1,
     flexDirection: "row",
     minHeight: 72,
+    paddingVertical: 12,
   },
   toggleSignal: { height: 28, marginRight: 13, width: 1 },
-  toggleCopy: { flex: 1, gap: 4, marginRight: 12 },
+  toggleCopy: { flex: 1, gap: 4, marginRight: 12, minWidth: 0 },
   toggleLabel: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
   },
   toggleDescription: {
     color: palette.textQuiet,
@@ -869,12 +907,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingVertical: 14,
   },
   readinessSignal: { marginRight: 13, width: 1 },
-  readinessCopy: { flex: 1, gap: 5, marginRight: 12 },
+  readinessCopy: { flex: 1, gap: 5, marginRight: 12, minWidth: 0 },
   readinessLabel: {
     color: palette.text,
-    fontFamily: fonts.body,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(12),
-    fontWeight: "600",
   },
   readinessDescription: {
     color: palette.textQuiet,
@@ -886,7 +923,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignSelf: "center",
     fontFamily: fonts.ledger,
     fontSize: fs(7),
-    maxWidth: 94,
+    maxWidth: "40%",
     textAlign: "right",
   },
 });

@@ -60,7 +60,7 @@ export default function ProfileRoute() {
           { opacity: pressed ? 0.62 : 1 },
         ]}>
         <MaterialCommunityIcons
-          color={palette.onPrimary}
+          color={palette.onAction}
           name="text-box-search-outline"
           size={22}
         />
@@ -80,25 +80,26 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     shortcuts: { gap: 10, marginBottom: 22 },
     draftsButton: {
       alignItems: "center",
-      backgroundColor: palette.text,
-      borderColor: palette.text,
+      backgroundColor: palette.action,
+      borderColor: palette.action,
       borderRadius: 16,
       borderWidth: 1,
       flexDirection: "row",
       gap: 12,
       minHeight: 56,
       paddingHorizontal: 16,
+      paddingVertical: 12,
     },
     draftsLabel: {
-      color: palette.onPrimary,
+      color: palette.onAction,
       flex: 1,
-      fontFamily: fonts.body,
+      fontFamily: fonts.bodyBold,
       fontSize: fs(16),
-      fontWeight: "700",
+      minWidth: 0,
     },
     countBadge: {
       alignItems: "center",
-      backgroundColor: palette.onPrimary,
+      backgroundColor: palette.onAction,
       borderRadius: 999,
       justifyContent: "center",
       minHeight: 28,
@@ -106,10 +107,9 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
       paddingHorizontal: 8,
     },
     countText: {
-      color: palette.text,
-      fontFamily: fonts.ledger,
+      color: palette.action,
+      fontFamily: fonts.ledgerBold,
       fontSize: fs(13),
-      fontWeight: "700",
     },
     readyButton: {
       alignItems: "center",
@@ -121,13 +121,14 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
       gap: 12,
       minHeight: 56,
       paddingHorizontal: 16,
+      paddingVertical: 12,
     },
     readyLabel: {
       color: palette.income,
       flex: 1,
-      fontFamily: fonts.body,
+      fontFamily: fonts.bodyBold,
       fontSize: fs(16),
-      fontWeight: "700",
+      minWidth: 0,
     },
     readyCountBadge: {
       alignItems: "center",
@@ -140,8 +141,7 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     },
     readyCountText: {
       color: palette.canvas,
-      fontFamily: fonts.ledger,
+      fontFamily: fonts.ledgerBold,
       fontSize: fs(13),
-      fontWeight: "700",
     },
   });

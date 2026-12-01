@@ -8,7 +8,7 @@
     "splash": {
       "image": "./src/assets/icons/onboard.png",
       "resizeMode": "contain",
-      "backgroundColor": "#080D0C"
+      "backgroundColor": "#E5F0F8"
     },
     "scheme": "financetracker",
     "userInterfaceStyle": "automatic",
@@ -18,10 +18,10 @@
     "android": {
       "package": "com.johndera.financetracker",
       "splash": {
-        "backgroundColor": "#080D0C"
+        "backgroundColor": "#E5F0F8"
       },
       "adaptiveIcon": {
-        "backgroundColor": "#080D0C",
+        "backgroundColor": "#E5F0F8",
         "foregroundImage": "./src/assets/icons/favicon.png"
       },
       "edgeToEdgeEnabled": true,
@@ -30,20 +30,42 @@
     "web": {
       "output": "static",
       "favicon": "./src/assets/icons/favicon.png",
-      "backgroundColor": "#080D0C"
+      "backgroundColor": "#E5F0F8"
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./src/assets/fonts/AtkinsonHyperlegible-Regular.ttf",
+            "./src/assets/fonts/AtkinsonHyperlegible-Bold.ttf",
+            "./src/assets/fonts/BricolageGrotesque-Medium.ttf",
+            "./src/assets/fonts/BricolageGrotesque-SemiBold.ttf",
+            "./src/assets/fonts/BricolageGrotesque-Bold.ttf",
+            "./src/assets/fonts/InstrumentSans-Regular.ttf",
+            "./src/assets/fonts/InstrumentSans-Medium.ttf",
+            "./src/assets/fonts/InstrumentSans-SemiBold.ttf",
+            "./src/assets/fonts/InstrumentSans-Bold.ttf",
+            "./src/assets/fonts/InstrumentSans-Italic.ttf",
+            "./src/assets/fonts/Newsreader-Italic.ttf",
+            "./src/assets/fonts/SpaceMono-Regular.ttf",
+            "./src/assets/fonts/SpaceMono-Bold.ttf"
+          ]
+        }
+      ],
       [
         "expo-splash-screen",
         {
           "image": "./src/assets/icons/onboard.png",
           "imageWidth": 180,
           "resizeMode": "contain",
-          "backgroundColor": "#080D0C"
+          "backgroundColor": "#E5F0F8"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "@react-native-community/datetimepicker",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

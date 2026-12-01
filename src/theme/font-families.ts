@@ -3,12 +3,28 @@ import { Platform } from "react-native";
 import type { FontFamilyId } from "@/theme/appearance-options";
 
 export type FontSet = {
-  /** Large headings. */
+  /** Page & hero headings (600 semibold). */
   display: string;
-  /** Body copy, buttons, and form text. */
+  /** Section headings (500 medium). */
+  displayMedium: string;
+  /** Bold display emphasis (700 bold). */
+  displayBold: string;
+  /** Body copy and form inputs (400 regular). */
   body: string;
-  /** Small caps labels and money figures. */
+  /** Medium UI labels (500 medium). */
+  bodyMedium: string;
+  /** Important labels and buttons (600 semibold). */
+  bodySemiBold: string;
+  /** Strong bold body emphasis (700 bold). */
+  bodyBold: string;
+  /** Body italic. */
+  bodyItalic: string;
+  /** Selective editorial italic for greetings and milestones. */
+  editorialItalic: string;
+  /** Numerical figures and small caps metadata (tabular-friendly). */
   ledger: string;
+  /** Emphasized figures and labels. */
+  ledgerBold: string;
 };
 
 const serif = Platform.select({
@@ -18,44 +34,113 @@ const serif = Platform.select({
   web: "Georgia, 'Times New Roman', serif",
 });
 
-const sans = Platform.select({
-  android: "sans-serif",
-  default: "System",
-  ios: "System",
-  web: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-});
+export const BUNDLED_BRICOLAGE_MEDIUM = "BricolageGrotesque-Medium";
+export const BUNDLED_BRICOLAGE_SEMIBOLD = "BricolageGrotesque-SemiBold";
+export const BUNDLED_BRICOLAGE_BOLD = "BricolageGrotesque-Bold";
 
-/** Loaded in the root layout from src/assets/fonts. */
+export const BUNDLED_INSTRUMENT_REGULAR = "InstrumentSans-Regular";
+export const BUNDLED_INSTRUMENT_MEDIUM = "InstrumentSans-Medium";
+export const BUNDLED_INSTRUMENT_SEMIBOLD = "InstrumentSans-SemiBold";
+export const BUNDLED_INSTRUMENT_BOLD = "InstrumentSans-Bold";
+export const BUNDLED_INSTRUMENT_ITALIC = "InstrumentSans-Italic";
+
+export const BUNDLED_NEWSREADER_ITALIC = "Newsreader-Italic";
+
 export const BUNDLED_MONO = "SpaceMono";
+export const BUNDLED_MONO_BOLD = "SpaceMono-Bold";
+
 export const BUNDLED_READABLE = "AtkinsonHyperlegible";
+export const BUNDLED_READABLE_BOLD = "AtkinsonHyperlegible-Bold";
 
 export const FONT_FAMILIES: Record<
   FontFamilyId,
   { label: string; description: string; fonts: FontSet }
 > = {
-  obsidian: {
-    description: "Serif headings, clean text, monospaced figures.",
-    fonts: { body: sans, display: serif, ledger: BUNDLED_MONO },
-    label: "Obsidian",
+  "signature-ocean": {
+    description:
+      "Bricolage Grotesque headings, Instrument Sans tabular figures, and Newsreader editorial italic.",
+    fonts: {
+      body: BUNDLED_INSTRUMENT_REGULAR,
+      bodyBold: BUNDLED_INSTRUMENT_BOLD,
+      bodyItalic: BUNDLED_INSTRUMENT_ITALIC,
+      bodyMedium: BUNDLED_INSTRUMENT_MEDIUM,
+      bodySemiBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+      display: BUNDLED_BRICOLAGE_SEMIBOLD,
+      displayBold: BUNDLED_BRICOLAGE_BOLD,
+      displayMedium: BUNDLED_BRICOLAGE_MEDIUM,
+      editorialItalic: BUNDLED_NEWSREADER_ITALIC,
+      ledger: BUNDLED_INSTRUMENT_MEDIUM,
+      ledgerBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+    },
+    label: "Signature Ocean",
   },
   clean: {
-    description: "One simple sans-serif font everywhere.",
-    fonts: { body: sans, display: sans, ledger: sans },
-    label: "Clean",
+    description: "Instrument Sans throughout for crisp, quiet legibility.",
+    fonts: {
+      body: BUNDLED_INSTRUMENT_REGULAR,
+      bodyBold: BUNDLED_INSTRUMENT_BOLD,
+      bodyItalic: BUNDLED_INSTRUMENT_ITALIC,
+      bodyMedium: BUNDLED_INSTRUMENT_MEDIUM,
+      bodySemiBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+      display: BUNDLED_INSTRUMENT_SEMIBOLD,
+      displayBold: BUNDLED_INSTRUMENT_BOLD,
+      displayMedium: BUNDLED_INSTRUMENT_MEDIUM,
+      editorialItalic: BUNDLED_INSTRUMENT_ITALIC,
+      ledger: BUNDLED_INSTRUMENT_MEDIUM,
+      ledgerBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+    },
+    label: "Instrument Clean",
   },
   classic: {
-    description: "Serif everywhere, like a printed ledger.",
-    fonts: { body: serif, display: serif, ledger: serif },
-    label: "Classic",
+    description: "Editorial serif headings paired with Instrument Sans body.",
+    fonts: {
+      body: BUNDLED_INSTRUMENT_REGULAR,
+      bodyBold: BUNDLED_INSTRUMENT_BOLD,
+      bodyItalic: BUNDLED_INSTRUMENT_ITALIC,
+      bodyMedium: BUNDLED_INSTRUMENT_MEDIUM,
+      bodySemiBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+      display: serif,
+      displayBold: serif,
+      displayMedium: serif,
+      editorialItalic: BUNDLED_NEWSREADER_ITALIC,
+      ledger: BUNDLED_MONO,
+      ledgerBold: BUNDLED_MONO_BOLD,
+    },
+    label: "Editorial Classic",
   },
   readable: {
     description:
-      "Atkinson Hyperlegible, designed so similar letters are easy to tell apart.",
+      "Atkinson Hyperlegible, designed so similar characters stay unmistakable.",
     fonts: {
       body: BUNDLED_READABLE,
-      display: BUNDLED_READABLE,
+      bodyBold: BUNDLED_READABLE_BOLD,
+      bodyItalic: BUNDLED_READABLE,
+      bodyMedium: BUNDLED_READABLE,
+      bodySemiBold: BUNDLED_READABLE_BOLD,
+      display: BUNDLED_READABLE_BOLD,
+      displayBold: BUNDLED_READABLE_BOLD,
+      displayMedium: BUNDLED_READABLE_BOLD,
+      editorialItalic: BUNDLED_NEWSREADER_ITALIC,
       ledger: BUNDLED_READABLE,
+      ledgerBold: BUNDLED_READABLE_BOLD,
     },
     label: "Readable",
+  },
+  mono: {
+    description: "Bricolage headings with Space Mono tabular ledger figures.",
+    fonts: {
+      body: BUNDLED_INSTRUMENT_REGULAR,
+      bodyBold: BUNDLED_INSTRUMENT_BOLD,
+      bodyItalic: BUNDLED_INSTRUMENT_ITALIC,
+      bodyMedium: BUNDLED_INSTRUMENT_MEDIUM,
+      bodySemiBold: BUNDLED_INSTRUMENT_SEMIBOLD,
+      display: BUNDLED_BRICOLAGE_SEMIBOLD,
+      displayBold: BUNDLED_BRICOLAGE_BOLD,
+      displayMedium: BUNDLED_BRICOLAGE_MEDIUM,
+      editorialItalic: BUNDLED_NEWSREADER_ITALIC,
+      ledger: BUNDLED_MONO,
+      ledgerBold: BUNDLED_MONO_BOLD,
+    },
+    label: "Ledger Mono",
   },
 };

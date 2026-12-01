@@ -6,17 +6,19 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useEffect, useState } from "react";
 import {
-  Easing,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
+  Easing,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -103,6 +105,7 @@ function IconChip({
 }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
   const scale = useSharedValue(1);
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -118,10 +121,16 @@ function IconChip({
         onPress();
       }}
       onPressIn={() => {
-        scale.value = withSpring(0.9, { damping: 15, stiffness: 250 });
+        if (!reduceMotion) {
+          scale.set(withSpring(0.9, { damping: 15, stiffness: 250 }));
+        }
       }}
       onPressOut={() => {
-        scale.value = withSpring(1, { damping: 15, stiffness: 250 });
+        if (!reduceMotion) {
+          scale.set(withSpring(1, { damping: 15, stiffness: 250 }));
+        } else {
+          scale.set(1);
+        }
       }}>
       <Animated.View
         style={[
@@ -155,6 +164,7 @@ function ColorChip({
 }) {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
+  const reduceMotion = useReducedMotion();
   const scale = useSharedValue(1);
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -170,10 +180,16 @@ function ColorChip({
         onPress();
       }}
       onPressIn={() => {
-        scale.value = withSpring(0.88, { damping: 15, stiffness: 250 });
+        if (!reduceMotion) {
+          scale.set(withSpring(0.88, { damping: 15, stiffness: 250 }));
+        }
       }}
       onPressOut={() => {
-        scale.value = withSpring(1, { damping: 15, stiffness: 250 });
+        if (!reduceMotion) {
+          scale.set(withSpring(1, { damping: 15, stiffness: 250 }));
+        } else {
+          scale.set(1);
+        }
       }}>
       <Animated.View
         style={[
@@ -200,28 +216,59 @@ export function CategoryEditor({
   onSave,
   onClose,
 }: CategoryEditorProps) {
-  const { palette } = useTheme();
+  const { fontScale: themeFontScale, palette } = useTheme();
   const styles = useStyles(createStyles);
   const insets = useSafeAreaInsets();
+  const reduceMotion = useReducedMotion();
+  const { fontScale: systemFontScale, width } = useWindowDimensions();
+  const stackCategoryStatus =
+    themeFontScale >= 1.4 || systemFontScale >= 1.4 || width < 360;
+  const [modalVisible, setModalVisible] = useState(visible);
+  const [prevVisible, setPrevVisible] = useState(visible);
   const [local, setLocal] = useState<Category[]>(categories);
   const [selectedId, setSelectedId] = useState(categories[0]?.id ?? "");
   const translateY = useSharedValue(visible ? 0 : 720);
   const selectedCategory =
     local.find((category) => category.id === selectedId) ?? local[0];
 
+  if (visible && !prevVisible) {
+    setPrevVisible(true);
+    setModalVisible(true);
+    setLocal(categories);
+    setSelectedId(categories[0]?.id ?? "");
+  } else if (!visible && prevVisible) {
+    setPrevVisible(false);
+  }
+
   useEffect(() => {
     if (visible) {
-      setLocal(categories);
-      setSelectedId(categories[0]?.id ?? "");
-      translateY.value = withSpring(0, { damping: 24, stiffness: 220 });
+      translateY.set(
+        reduceMotion
+          ? 0
+          : withSpring(0, { damping: 24, stiffness: 220 }),
+      );
       return;
     }
 
-    translateY.value = withTiming(720, {
-      duration: 240,
-      easing: Easing.in(Easing.cubic),
-    });
-  }, [categories, translateY, visible]);
+    if (reduceMotion) {
+      translateY.set(720);
+      const timer = setTimeout(() => {
+        setModalVisible(false);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    translateY.set(
+      withTiming(720, {
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+      }),
+    );
+    const timer = setTimeout(() => {
+      setModalVisible(false);
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [reduceMotion, translateY, visible]);
 
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
@@ -249,7 +296,7 @@ export function CategoryEditor({
       onRequestClose={onClose}
       statusBarTranslucent
       transparent
-      visible={visible}>
+      visible={modalVisible}>
       <View style={styles.modalRoot}>
         <Pressable
           accessibilityLabel="Close category editor"
@@ -257,12 +304,7 @@ export function CategoryEditor({
           onPress={onClose}
           style={StyleSheet.absoluteFill}
         />
-        <Animated.View
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, 18) },
-            sheetStyle,
-          ]}>
+        <Animated.View style={[styles.sheet, sheetStyle]}>
           <View style={styles.handleWrap}>
             <View style={styles.handle} />
           </View>
@@ -278,7 +320,6 @@ export function CategoryEditor({
             <Pressable
               accessibilityLabel="Close"
               accessibilityRole="button"
-              hitSlop={8}
               onPress={onClose}
               style={({ pressed }) => [
                 styles.closeButton,
@@ -294,9 +335,12 @@ export function CategoryEditor({
 
           <ScrollView
             contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}>
+            showsVerticalScrollIndicator={false}
+            style={styles.scroll}>
             <View style={styles.section}>
-              <Text style={styles.sectionLabel}>SELECT CATEGORY</Text>
+              <Text style={[styles.sectionLabel, styles.sectionStandaloneLabel]}>
+                SELECT CATEGORY
+              </Text>
               <View style={styles.categoryList}>
                 {local.map((category) => {
                   const selected = category.id === selectedId;
@@ -329,16 +373,25 @@ export function CategoryEditor({
                           size={18}
                         />
                       </View>
-                      <Text
+                      <View
                         style={[
-                          styles.categoryLabel,
-                          selected ? styles.categoryLabelSelected : null,
+                          styles.categoryCopy,
+                          stackCategoryStatus ? styles.categoryCopyStacked : null,
                         ]}>
-                        {category.label}
-                      </Text>
-                      <Text style={styles.categoryStatus}>
-                        {selected ? "EDITING" : "SELECT"}
-                      </Text>
+                        <Text
+                          style={[
+                            styles.categoryLabel,
+                            stackCategoryStatus
+                              ? styles.categoryLabelStacked
+                              : null,
+                            selected ? styles.categoryLabelSelected : null,
+                          ]}>
+                          {category.label}
+                        </Text>
+                        <Text style={styles.categoryStatus}>
+                          {selected ? "EDITING" : "SELECT"}
+                        </Text>
+                      </View>
                     </Pressable>
                   );
                 })}
@@ -367,7 +420,7 @@ export function CategoryEditor({
                   </View>
                 </View>
 
-                <View style={styles.section}>
+                <View style={styles.sectionLast}>
                   <View style={styles.sectionTopline}>
                     <Text style={styles.sectionLabel}>SIGNAL COLOUR</Text>
                     <Text style={styles.sectionValue}>
@@ -387,9 +440,15 @@ export function CategoryEditor({
                 </View>
               </>
             ) : null}
-
-            <ActionButton label="Save category system" onPress={handleSave} />
           </ScrollView>
+
+          <View
+            style={[
+              styles.footer,
+              { paddingBottom: Math.max(insets.bottom, 18) },
+            ]}>
+            <ActionButton label="Save category system" onPress={handleSave} />
+          </View>
         </Animated.View>
       </View>
     </Modal>
@@ -457,21 +516,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   closeButton: {
     alignItems: "center",
     borderColor: palette.line,
-    borderRadius: 11,
+    borderRadius: 12,
     borderWidth: 1,
-    height: 38,
+    height: 48,
     justifyContent: "center",
-    width: 38,
+    width: 48,
   },
+  scroll: { flexShrink: 1 },
   scrollContent: { gap: 22, padding: 20 },
   section: {
     borderBottomColor: palette.line,
     borderBottomWidth: 1,
     paddingBottom: 20,
   },
+  sectionLast: {
+    paddingBottom: 4,
+  },
   sectionTopline: {
     alignItems: "center",
     flexDirection: "row",
+    flexShrink: 1,
+    flexWrap: "wrap",
+    gap: 10,
     justifyContent: "space-between",
     marginBottom: 12,
   },
@@ -480,13 +546,15 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(7),
     letterSpacing: 0.68,
+  },
+  sectionStandaloneLabel: {
     marginBottom: 10,
   },
   sectionValue: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(7),
-    marginBottom: 10,
   },
   categoryList: { gap: 7 },
   categoryRow: {
@@ -495,12 +563,19 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderRadius: 14,
     borderWidth: 1,
     flexDirection: "row",
+    gap: 10,
     minHeight: 54,
     overflow: "hidden",
     paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   categoryRowSelected: { backgroundColor: withAlpha(palette.tint, 0.025) },
-  categoryThread: { alignSelf: "stretch", marginLeft: -12, marginRight: 11, width: 1 },
+  categoryThread: {
+    alignSelf: "stretch",
+    marginLeft: -12,
+    marginVertical: -10,
+    width: 1,
+  },
   categoryIcon: {
     alignItems: "center",
     borderColor: palette.line,
@@ -508,15 +583,29 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     height: 34,
     justifyContent: "center",
-    marginRight: 11,
     width: 34,
+  },
+  categoryCopy: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    gap: 10,
+    justifyContent: "space-between",
+  },
+  categoryCopyStacked: {
+    alignItems: "flex-start",
+    flexDirection: "column",
+    gap: 3,
   },
   categoryLabel: {
     color: palette.textMuted,
     flex: 1,
-    fontFamily: fonts.body,
+    flexShrink: 1,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
-    fontWeight: "600",
+  },
+  categoryLabelStacked: {
+    flex: 0,
   },
   categoryLabelSelected: { color: palette.text },
   categoryStatus: {
@@ -552,4 +641,11 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderColor: palette.lineStrong,
   },
   colorSignal: { borderRadius: 999, height: 8, width: 8 },
+  footer: {
+    backgroundColor: palette.canvasRaised,
+    borderTopColor: palette.line,
+    borderTopWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+  },
 });

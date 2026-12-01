@@ -1,9 +1,12 @@
-import { useTheme } from "@/theme/theme-context";
+import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
-import { useEffect } from "react";
-import { Text, View } from "react-native";
+import { router } from "expo-router";
+import { useEffect, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import Animated, {
+  cancelAnimation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -12,9 +15,20 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useOffline } from "@/context/offline-context";
+import { ROUTES } from "@/navigation/route-names";
+
+type BannerState = {
+  accessibilityLabel?: string;
+  action?: () => unknown;
+  actionLabel?: string;
+  icon: string;
+  message: string;
+  signal: string;
+};
 
 export function OfflineBanner() {
-  const { fs, palette } = useTheme();
+  const { palette } = useTheme();
+  const styles = useStyles(createStyles);
   const {
     conflictCount,
     failedCount,
@@ -34,28 +48,55 @@ export function OfflineBanner() {
     pendingCount > 0 ||
     failedCount > 0 ||
     conflictCount > 0;
-  const translateY = useSharedValue(-96);
-  const opacity = useSharedValue(0);
+  const [rendered, setRendered] = useState(visible);
+  const progress = useSharedValue(visible ? 1 : 0);
+
+  if (visible && !rendered) {
+    setRendered(true);
+  }
 
   useEffect(() => {
-    translateY.value = withTiming(visible ? 0 : -96, {
-      duration: reduceMotion ? 0 : visible ? 180 : 220,
-    });
-    opacity.value = withTiming(visible ? 1 : 0, {
-      duration: reduceMotion ? 0 : 140,
-    });
-  }, [opacity, reduceMotion, translateY, visible]);
+    if (visible) {
+      if (reduceMotion) {
+        cancelAnimation(progress);
+        progress.set(1);
+        return;
+      }
+      progress.set(withTiming(1, { duration: 180 }));
+      return;
+    }
+
+    if (reduceMotion) {
+      cancelAnimation(progress);
+      progress.set(0);
+      const timer = setTimeout(() => setRendered(false), 0);
+      return () => clearTimeout(timer);
+    }
+
+    progress.set(withTiming(0, { duration: 200 }));
+    const timer = setTimeout(() => setRendered(false), 210);
+    return () => clearTimeout(timer);
+  }, [progress, reduceMotion, visible]);
 
   const animatedStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: translateY.value }],
+    opacity: progress.value,
+    transform: [
+      {
+        translateY: reduceMotion
+          ? 0
+          : interpolate(progress.value, [0, 1], [-16, 0]),
+      },
+    ],
   }));
 
-  const state = (() => {
+  if (!rendered) return null;
+
+  const state: BannerState = (() => {
     if (conflictCount > 0) {
       return {
-        action: undefined,
-        actionLabel: undefined,
+        accessibilityLabel: "Review sync conflicts",
+        action: () => router.push(ROUTES.TABS_CALENDAR as never),
+        actionLabel: "Review",
         icon: "alert-octagon-outline",
         message: `${conflictCount} ${conflictCount === 1 ? "change needs" : "changes need"} review`,
         signal: palette.expense,
@@ -63,6 +104,7 @@ export function OfflineBanner() {
     }
     if (failedCount > 0) {
       return {
+        accessibilityLabel: "Retry synchronization",
         action: isOnline ? retryFailed : undefined,
         actionLabel: isOnline ? "Retry" : undefined,
         icon: "cloud-alert-outline",
@@ -72,6 +114,7 @@ export function OfflineBanner() {
     }
     if (justSynced) {
       return {
+        accessibilityLabel: undefined,
         action: undefined,
         actionLabel: undefined,
         icon: "check-circle-outline",
@@ -81,6 +124,7 @@ export function OfflineBanner() {
     }
     if (isSyncing) {
       return {
+        accessibilityLabel: undefined,
         action: undefined,
         actionLabel: undefined,
         icon: "sync",
@@ -90,6 +134,7 @@ export function OfflineBanner() {
     }
     if (isOnline && pendingCount > 0) {
       return {
+        accessibilityLabel: "Sync pending changes",
         action: syncNow,
         actionLabel: "Sync",
         icon: "cloud-clock-outline",
@@ -98,69 +143,97 @@ export function OfflineBanner() {
       };
     }
     return {
+      accessibilityLabel: undefined,
       action: undefined,
       actionLabel: undefined,
       icon: "wifi-off",
       message:
         pendingCount > 0
           ? `Offline · ${pendingCount} ${pendingCount === 1 ? "change" : "changes"} secured locally`
-          : "No connection · ledger is read-only",
+          : "Offline · new entries save on this device",
       signal: palette.warning,
     };
   })();
 
   return (
     <Animated.View
+      accessibilityLiveRegion="polite"
       pointerEvents={visible ? "auto" : "none"}
-      style={[
-        animatedStyle,
-        {
-          alignItems: "center",
-          backgroundColor: palette.surfaceRaised,
-          borderBottomColor: palette.lineStrong,
-          borderBottomWidth: 1,
-          flexDirection: "row",
-          gap: 10,
-          left: 0,
-          paddingBottom: 10,
-          paddingHorizontal: 20,
-          paddingTop: Math.max(insets.top, 8),
-          position: "absolute",
-          right: 0,
-          top: 0,
-          zIndex: 999,
-        },
-      ]}>
+      style={[styles.outer, animatedStyle]}>
       <View
-        style={{ alignSelf: "stretch", backgroundColor: state.signal, width: 2 }}
-      />
-      <MaterialCommunityIcons
-        color={state.signal}
-        name={state.icon as never}
-        size={18}
-      />
-      <Text
-        style={{ color: palette.text, flex: 1, fontSize: fs(13), fontWeight: "700" }}>
-        {state.message}
-      </Text>
-      {state.action && state.actionLabel ? (
-        <Pressable
-          accessibilityLabel={`${state.actionLabel} synchronization`}
-          accessibilityRole="button"
-          onPress={() => void state.action?.()}
-          style={({ pressed }) => ({
-            borderColor: palette.lineStrong,
-            borderWidth: 1,
-            opacity: pressed ? 0.6 : 1,
-            paddingHorizontal: 10,
-            paddingVertical: 6,
-          })}>
-          <Text
-            style={{ color: palette.text, fontSize: fs(10), fontWeight: "800" }}>
-            {state.actionLabel.toUpperCase()}
-          </Text>
-        </Pressable>
-      ) : null}
+        style={[
+          styles.banner,
+          { paddingTop: Math.max(insets.top, 8) },
+        ]}>
+        <View style={[styles.signalBar, { backgroundColor: state.signal }]} />
+        <MaterialCommunityIcons
+          color={state.signal}
+          name={state.icon as never}
+          size={18}
+        />
+        <Text style={styles.message}>{state.message}</Text>
+        {state.action && state.actionLabel ? (
+          <Pressable
+            accessibilityLabel={state.accessibilityLabel ?? state.actionLabel}
+            accessibilityRole="button"
+            onPress={() => void state.action?.()}
+            style={({ pressed }) => [
+              styles.actionButton,
+              { opacity: pressed ? 0.6 : 1 },
+            ]}>
+            <Text style={styles.actionLabel}>
+              {state.actionLabel.toUpperCase()}
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
     </Animated.View>
   );
 }
+
+const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+  StyleSheet.create({
+  outer: {
+    overflow: "hidden",
+  },
+  banner: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderBottomColor: palette.lineStrong,
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    paddingBottom: 10,
+    paddingHorizontal: 20,
+  },
+  signalBar: {
+    alignSelf: "stretch",
+    width: 2,
+  },
+  message: {
+    color: palette.text,
+    flex: 1,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(13),
+    lineHeight: lh(13, 18),
+  },
+  actionButton: {
+    alignItems: "center",
+    borderColor: palette.lineStrong,
+    borderCurve: "continuous",
+    borderRadius: 10,
+    borderWidth: 1,
+    flexShrink: 0,
+    justifyContent: "center",
+    minHeight: 44,
+    minWidth: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  actionLabel: {
+    color: palette.text,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+    letterSpacing: 0.4,
+  },
+});
