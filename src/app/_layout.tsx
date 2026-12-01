@@ -13,6 +13,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { View } from "react-native";
 import { ReduceMotion, ReducedMotionConfig } from "react-native-reanimated";
 import { StatusBar } from "expo-status-bar";
+import { createExpoNotificationDriver } from "@/features/reminders/expo-notification-driver";
+import { setNotificationDriver } from "@/hooks/use-reminders";
 import { useAppearanceHydrated } from "@/store/use-appearance-store";
 import { ThemeProvider, useTheme } from "@/theme/theme-context";
 import "@/theme/global.css";
@@ -64,6 +66,10 @@ export default function RootLayout() {
   });
   // Wait for the saved theme so the first frame is never the wrong colour.
   const appearanceReady = useAppearanceHydrated();
+
+  useEffect(() => {
+    setNotificationDriver(createExpoNotificationDriver());
+  }, []);
 
   useEffect(() => {
     if (fontsLoaded && appearanceReady) {

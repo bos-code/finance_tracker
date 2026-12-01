@@ -3,6 +3,7 @@ import { ActionButton } from "@/components/finance/action-button";
 import { FinanceField } from "@/components/finance/finance-field";
 import { FinanceSheet } from "@/components/finance/finance-sheet";
 import { PageHeading } from "@/components/finance/page-heading";
+import { ReminderSettingsSheet } from "@/components/finance/reminder-settings-sheet";
 import { SegmentedControl } from "@/components/finance/segmented-control";
 import { StatePanel } from "@/components/finance/state-panel";
 import { SummaryRail } from "@/components/finance/summary-rail";
@@ -12,6 +13,7 @@ import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { useOffline } from "@/context/offline-context";
 import { useAuth } from "@/hooks/use-auth";
+import { useReminders } from "@/hooks/use-reminders";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
   useContributeToGoal,
@@ -387,6 +389,8 @@ export function GoalsScreen() {
 
   const [filter, setFilter] = useState<GoalFilter>("all");
   const [goalSheetOpen, setGoalSheetOpen] = useState(false);
+  const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
+  const reminders = useReminders();
   const [contributeSheetOpen, setContributeSheetOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
@@ -748,6 +752,30 @@ export function GoalsScreen() {
               title="Goals"
             />
           </View>
+          <Pressable
+            accessibilityLabel="Manage reminder schedule"
+            accessibilityRole="button"
+            onPress={() => setReminderSheetOpen(true)}
+            style={({ pressed }) => [
+              styles.reminderButton,
+              { opacity: pressed ? 0.62 : 1 },
+            ]}>
+            <MaterialCommunityIcons
+              color={
+                reminders.preferences.enabled &&
+                reminders.preferences.goalRemindersEnabled
+                  ? palette.income
+                  : palette.textMuted
+              }
+              name={
+                reminders.preferences.enabled &&
+                reminders.preferences.goalRemindersEnabled
+                  ? "bell-ring-outline"
+                  : "bell-outline"
+              }
+              size={20}
+            />
+          </Pressable>
           <Pressable
             accessibilityLabel="Create goal"
             accessibilityRole="button"
@@ -1161,6 +1189,12 @@ export function GoalsScreen() {
         </View>
       </Modal>
 
+      <ReminderSettingsSheet
+        onClose={() => setReminderSheetOpen(false)}
+        reminders={reminders}
+        visible={reminderSheetOpen}
+      />
+
       <SaveFeedback
         message={feedback.message}
         onDone={dismissFeedback}
@@ -1184,13 +1218,26 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   headingRow: { alignItems: "center", flexDirection: "row" },
   headingCopy: { flex: 1 },
+  reminderButton: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.line,
+    borderRadius: 14,
+    borderWidth: 1,
+    height: 48,
+    justifyContent: "center",
+    marginLeft: 12,
+    minHeight: 48,
+    minWidth: 48,
+    width: 48,
+  },
   addButton: {
     alignItems: "center",
     backgroundColor: palette.action,
     borderRadius: 14,
     height: 48,
     justifyContent: "center",
-    marginLeft: 16,
+    marginLeft: 10,
     minHeight: 48,
     minWidth: 48,
     width: 48,

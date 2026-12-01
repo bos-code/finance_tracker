@@ -1,5 +1,7 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { AccountManagerSheet } from "@/components/finance/account-manager-sheet";
+import { ReminderSettingsSheet } from "@/components/finance/reminder-settings-sheet";
+import { TodaySummaryCard } from "@/components/finance/today-summary-card";
 import { TransactionDetailSheet } from "@/components/finance/transaction-detail-sheet";
 import { CategoryEditor } from "@/components/ui/category-editor";
 import { CustomCalendar } from "@/components/ui/custom-calendar";
@@ -13,6 +15,7 @@ import { useOffline } from "@/context/offline-context";
 import { formatReceiptSize } from "@/features/attachments/file-validation";
 import type { StagedReceiptAttachment } from "@/features/transactions/offline-queue";
 import { useAuth } from "@/hooks/use-auth";
+import { useReminders } from "@/hooks/use-reminders";
 import { useUploadTransactionAttachment } from "@/hooks/use-attachments";
 import { useWorkspace } from "@/hooks/use-workspace";
 import {
@@ -212,6 +215,8 @@ export function HomeScreen() {
     useState<ReceiptUploadProgress | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerType>("none");
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
+  const reminders = useReminders();
   const [selectedTransaction, setSelectedTransaction] =
     useState<Transaction | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -637,6 +642,14 @@ export function HomeScreen() {
               </View>
             ) : null}
           </View>
+
+          <TodaySummaryCard
+            loading={transactionsLoading}
+            onPressOpenReminders={() => setReminderSheetOpen(true)}
+            onPressRecord={jumpToComposer}
+            remindersEnabled={reminders.preferences.enabled}
+            summary={reminders.todaySummary}
+          />
 
           <Pressable
             accessibilityHint="Jumps to the transaction composer and opens the number pad"
@@ -1285,6 +1298,12 @@ export function HomeScreen() {
           </View>
         </View>
       </Modal>
+
+      <ReminderSettingsSheet
+        onClose={() => setReminderSheetOpen(false)}
+        reminders={reminders}
+        visible={reminderSheetOpen}
+      />
 
       <Modal
         animationType="slide"
