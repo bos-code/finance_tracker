@@ -1,9 +1,13 @@
-import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
+import { ActionButton } from "@/components/finance/action-button";
+import { FinanceField } from "@/components/finance/finance-field";
 import { UnifiedNumpad } from "@/components/ui/unified-numpad";
 import { SignalThreads } from "@/components/visuals/signal-threads";
+import { UI_PREVIEW_ENABLED } from "@/config/runtime";
 import { useAppLock } from "@/context/app-lock-context";
+import { formatLockoutDuration } from "@/features/security/app-lock-policy";
 import { useAuth } from "@/hooks/use-auth";
 import { withAlpha } from "@/theme/colors";
+import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,20 +31,31 @@ export function AppLockScreen() {
     biometricLabel,
     biometricUnlock,
     disableLock,
+    failClosedReason,
     isBiometricsSupported,
+    lockoutUntilMs,
+    retrySecurityCheck,
     unlock,
     useBiometrics,
   } = useAppLock();
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [biometricPending, setBiometricPending] = useState(false);
   const [isUnlocking, setIsUnlocking] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const autoPromptedRef = useRef(false);
 
-  const canUseBiometrics = useBiometrics && isBiometricsSupported;
+  const remainingLockoutMs =
+    lockoutUntilMs !== null ? Math.max(0, lockoutUntilMs - nowMs) : 0;
+  const isThrottled = remainingLockoutMs > 0;
+  const canUseBiometrics =
+    useBiometrics && isBiometricsSupported && !isThrottled && !failClosedReason;
   const compact =
     height < 760 || PixelRatio.getFontScale() >= 1.35 || fontScale >= 1.3;
   const biometricIcon = useMemo(
@@ -50,6 +65,14 @@ export function AppLockScreen() {
         : "fingerprint",
     [biometricLabel],
   );
+
+  useEffect(() => {
+    if (!lockoutUntilMs || lockoutUntilMs <= Date.now()) return;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [lockoutUntilMs]);
 
   const triggerBiometricUnlock = useCallback(async () => {
     if (!canUseBiometrics || biometricPending || isUnlocking) return;
@@ -81,17 +104,20 @@ export function AppLockScreen() {
   }, [canUseBiometrics, triggerBiometricUnlock]);
 
   const handleChange = async (value: string) => {
-    if (isUnlocking || biometricPending) return;
+    if (isUnlocking || biometricPending || isThrottled || failClosedReason) {
+      return;
+    }
     const digits = value.replace(/[^0-9]/g, "").slice(0, 4);
     setPin(digits);
     setError(null);
     if (digits.length !== 4) return;
     setIsUnlocking(true);
     try {
-      const unlocked = await unlock(digits);
-      if (!unlocked) {
+      const result = await unlock(digits);
+      if (!result.ok) {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        setError("Incorrect PIN. Try again.");
+        setNowMs(Date.now());
+        setError(result.message ?? "Incorrect PIN. Try again.");
         setPin("");
       }
     } finally {
@@ -99,19 +125,179 @@ export function AppLockScreen() {
     }
   };
 
-  const handleSignOut = () => {
-    Alert.alert("Sign out?", "This also removes App Lock from this device.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Sign out",
-        style: "destructive",
-        onPress: async () => {
-          await disableLock();
-          await signOut();
-        },
-      },
-    ]);
+  const handleRetrySecurity = async () => {
+    if (isRetrying) return;
+    setIsRetrying(true);
+    setError(null);
+    try {
+      await retrySecurityCheck();
+    } finally {
+      setIsRetrying(false);
+    }
   };
+
+  const handlePasswordRecovery = async () => {
+    if (isRecovering) return;
+    if (!recoveryPassword.trim()) {
+      setError("Enter your account password to reset App Lock.");
+      return;
+    }
+    setIsRecovering(true);
+    setError(null);
+    try {
+      await disableLock({ method: "password", password: recoveryPassword });
+      setRecoveryPassword("");
+    } catch (recoveryError) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setError(
+        recoveryError instanceof Error
+          ? recoveryError.message
+          : "Could not verify account password.",
+      );
+    } finally {
+      setIsRecovering(false);
+    }
+  };
+
+  const handleSignOut = () => {
+    Alert.alert(
+      "Sign out?",
+      "You will return to sign in. Your device App Lock remains configured.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Sign out",
+          style: "destructive",
+          onPress: async () => {
+            await signOut();
+          },
+        },
+      ],
+    );
+  };
+
+  if (failClosedReason !== null) {
+    const reasonTitle =
+      failClosedReason === "corrupt_pin"
+        ? "Stored PIN needs recovery."
+        : "Security check failed.";
+    const reasonBody =
+      failClosedReason === "storage_error"
+        ? "The device secure store could not be read. Protected financial screens remain locked until verification succeeds."
+        : failClosedReason === "storage_unavailable"
+          ? "Secure storage is unavailable on this device while App Lock is active. Protected screens remain locked."
+          : "The stored App Lock credential is missing or corrupted. Retry secure storage or verify your account password to reset it.";
+
+    return (
+      <SafeAreaView edges={["top", "bottom"]} style={styles.safeArea}>
+        <SignalThreads intensity="visible" />
+        <ScrollView
+          bounces={false}
+          contentContainerStyle={[styles.intro, styles.recoveryIntro]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.topline}>
+            <View style={styles.brandMark}>
+              <MaterialCommunityIcons
+                color={palette.text}
+                name="finance"
+                size={18}
+              />
+            </View>
+            <View style={styles.brandCopy}>
+              <Text style={styles.brandName}>FINANCE TRACKER</Text>
+              <Text style={styles.brandStatus}>APP LOCK / FAIL-CLOSED</Text>
+            </View>
+            <View style={styles.securityMark}>
+              <MaterialCommunityIcons
+                color={palette.expense}
+                name="shield-alert-outline"
+                size={19}
+              />
+            </View>
+          </View>
+
+          <View style={styles.heading}>
+            <View
+              style={[
+                styles.headingThread,
+                { backgroundColor: palette.expense },
+              ]}
+            />
+            <Text style={[styles.title, compact ? styles.titleCompact : null]}>
+              {reasonTitle}
+            </Text>
+            <Text style={styles.description}>{reasonBody}</Text>
+          </View>
+
+          {error ? (
+            <View
+              accessibilityLiveRegion="polite"
+              style={[styles.statusLine, styles.statusLineError]}>
+              <View
+                style={[
+                  styles.statusSignal,
+                  { backgroundColor: palette.expense },
+                ]}
+              />
+              <Text style={styles.statusText}>{error}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.recoveryActions}>
+            <ActionButton
+              icon="refresh"
+              label="Retry security check"
+              loading={isRetrying}
+              onPress={() => void handleRetrySecurity()}
+            />
+
+            {!UI_PREVIEW_ENABLED && Boolean(user?.email) ? (
+              <View style={styles.recoveryCard}>
+                <Text style={styles.recoveryLabel}>
+                  RECOVER WITH ACCOUNT PASSWORD
+                </Text>
+                <FinanceField
+                  autoCapitalize="none"
+                  label="Account password"
+                  onChangeText={setRecoveryPassword}
+                  placeholder="Enter your Supabase password"
+                  secureTextEntry
+                  value={recoveryPassword}
+                />
+                <ActionButton
+                  disabled={!recoveryPassword.trim() || isRecovering}
+                  label="Verify password & reset App Lock"
+                  loading={isRecovering}
+                  onPress={() => void handlePasswordRecovery()}
+                  tone="quiet"
+                />
+              </View>
+            ) : null}
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={handleSignOut}
+              style={({ pressed }) => [
+                styles.signOutButton,
+                { opacity: pressed ? 0.56 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={palette.expense}
+                name="logout"
+                size={16}
+              />
+              <Text style={styles.signOutText}>Sign out</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  const activeErrorMessage = isThrottled
+    ? `Too many wrong PINs. Wait ${formatLockoutDuration(remainingLockoutMs)}.`
+    : error;
 
   return (
     <SafeAreaView edges={["top"]} style={styles.safeArea}>
@@ -191,20 +377,21 @@ export function AppLockScreen() {
             accessibilityLiveRegion="polite"
             style={[
               styles.statusLine,
-              error ? styles.statusLineError : null,
+              activeErrorMessage ? styles.statusLineError : null,
             ]}>
             <View
               style={[
                 styles.statusSignal,
                 {
-                  backgroundColor: error
+                  backgroundColor: activeErrorMessage
                     ? palette.expense
                     : palette.signalMoss,
                 },
               ]}
             />
             <Text style={styles.statusText}>
-              {error ?? "The app locks again after leaving the foreground."}
+              {activeErrorMessage ??
+                "The app locks again after leaving the foreground."}
             </Text>
           </View>
 
@@ -258,7 +445,7 @@ export function AppLockScreen() {
                 <Text style={styles.signOutText}>Sign out instead</Text>
               </Pressable>
               <Text style={styles.footerCopy}>
-                Signing out clears the local lock and returns to identity.
+                Signing out returns to sign-in without removing App Lock.
               </Text>
             </View>
           }
@@ -428,5 +615,26 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(8),
     lineHeight: lh(8, 13),
     textAlign: "center",
+  },
+  recoveryIntro: {
+    gap: 18,
+    justifyContent: "flex-start",
+    paddingVertical: 24,
+  },
+  recoveryActions: {
+    gap: 14,
+  },
+  recoveryCard: {
+    borderColor: palette.line,
+    borderRadius: 15,
+    borderWidth: 1,
+    gap: 12,
+    padding: 16,
+  },
+  recoveryLabel: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(7),
+    letterSpacing: 0.65,
   },
 });

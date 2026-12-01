@@ -1,7 +1,7 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { ActionButton } from "@/components/finance/action-button";
 import { UnifiedNumpad } from "@/components/ui/unified-numpad";
-import { useAppLock } from "@/context/app-lock-context";
+import { type AppLockReauth, useAppLock } from "@/context/app-lock-context";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -95,6 +95,7 @@ export function AppLockSettingsPanel({
   const styles = useStyles(createStyles);
   const {
     biometricLabel,
+    canUseBiometrics,
     disableLock,
     enableLock,
     enabled,
@@ -108,6 +109,10 @@ export function AppLockSettingsPanel({
   const [confirmDraft, setConfirmDraft] = useState("");
   const [biometricsDraft, setBiometricsDraft] = useState(false);
   const [editingPin, setEditingPin] = useState(false);
+  const [reauthAction, setReauthAction] = useState<
+    "change_pin" | "disable_lock" | "disable_biometrics" | null
+  >(null);
+  const [reauthPin, setReauthPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [prevOpen, setPrevOpen] = useState(false);
@@ -118,6 +123,8 @@ export function AppLockSettingsPanel({
     setConfirmDraft("");
     setBiometricsDraft(useBiometrics && isBiometricsSupported);
     setEditingPin(!enabled);
+    setReauthAction(null);
+    setReauthPin("");
     setError(null);
     setSaving(false);
   } else if (!isOpen && prevOpen) {
@@ -139,32 +146,64 @@ export function AppLockSettingsPanel({
     setPinDraft("");
     setConfirmDraft("");
     setEditingPin(false);
+    setReauthAction(null);
+    setReauthPin("");
     setError(null);
+  };
+
+  const executeReauthAction = async (
+    action: "change_pin" | "disable_lock" | "disable_biometrics",
+    reauth: AppLockReauth,
+  ) => {
+    try {
+      setSaving(true);
+      setError(null);
+      if (action === "disable_lock") {
+        await disableLock(reauth);
+        onClose();
+        return;
+      }
+      if (action === "disable_biometrics") {
+        await setUseBiometrics(false, reauth);
+        onClose();
+        return;
+      }
+      const pin = pinDraft.replace(/[^0-9]/g, "");
+      if (useBiometrics && !biometricsDraft) {
+        await setUseBiometrics(false, reauth);
+        await updatePin(pin, reauth);
+      } else {
+        await updatePin(pin, reauth);
+        if (biometricsDraft !== useBiometrics) {
+          await setUseBiometrics(biometricsDraft, reauth);
+        }
+      }
+      onClose();
+    } catch (actionError) {
+      setReauthPin("");
+      setError(
+        actionError instanceof Error
+          ? actionError.message
+          : "Verification failed. Security settings were not changed.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleDisable = () => {
     Alert.alert(
       "Turn off App Lock?",
-      "The secure PIN and biometric preference will be removed from this device.",
+      "Verify your current PIN or biometrics before removing protection from this device.",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Turn off",
+          text: "Continue",
           style: "destructive",
-          onPress: async () => {
-            try {
-              setSaving(true);
-              await disableLock();
-              onClose();
-            } catch (disableError) {
-              setError(
-                disableError instanceof Error
-                  ? disableError.message
-                  : "App Lock could not be disabled.",
-              );
-            } finally {
-              setSaving(false);
-            }
+          onPress: () => {
+            setError(null);
+            setReauthPin("");
+            setReauthAction("disable_lock");
           },
         },
       ],
@@ -184,14 +223,15 @@ export function AppLockSettingsPanel({
         setConfirmDraft("");
         return;
       }
+      if (enabled) {
+        setError(null);
+        setReauthPin("");
+        setReauthAction("change_pin");
+        return;
+      }
       try {
         setSaving(true);
-        if (enabled) {
-          await updatePin(pin);
-          await setUseBiometrics(biometricsDraft);
-        } else {
-          await enableLock(pin, biometricsDraft);
-        }
+        await enableLock(pin, biometricsDraft);
         onClose();
       } catch (saveError) {
         setError(
@@ -202,6 +242,13 @@ export function AppLockSettingsPanel({
       } finally {
         setSaving(false);
       }
+      return;
+    }
+
+    if (enabled && useBiometrics && !biometricsDraft) {
+      setError(null);
+      setReauthPin("");
+      setReauthAction("disable_biometrics");
       return;
     }
 
@@ -234,6 +281,93 @@ export function AppLockSettingsPanel({
           App Lock is available in the native iOS and Android app when the
           platform secure store is present. It is intentionally disabled on web.
         </Text>
+      </View>
+    );
+  }
+
+  if (reauthAction !== null) {
+    const actionLabel =
+      reauthAction === "disable_lock"
+        ? "Turn off App Lock"
+        : reauthAction === "disable_biometrics"
+          ? `Disable ${biometricLabel}`
+          : "Update PIN";
+    return (
+      <View style={styles.container}>
+        <View style={styles.pinComposerHeading}>
+          <Text style={styles.composerEyebrow}>RE-AUTHENTICATION REQUIRED</Text>
+          <Text style={styles.composerTitle}>{actionLabel}</Text>
+        </View>
+        <PinStage
+          active
+          complete={reauthPin.length === 4}
+          label="CURRENT PIN"
+          value={reauthPin}
+        />
+        <UnifiedNumpad
+          biometricIconName={biometricIcon}
+          biometricLabel={biometricLabel}
+          maxLength={4}
+          mode="pin"
+          onBiometricPress={
+            canUseBiometrics
+              ? () => {
+                  if (!saving) {
+                    void executeReauthAction(reauthAction, {
+                      method: "biometric",
+                    });
+                  }
+                }
+              : undefined
+          }
+          onChange={(value) => {
+            if (saving) return;
+            const digits = value.replace(/[^0-9]/g, "").slice(0, 4);
+            setError(null);
+            setReauthPin(digits);
+            if (digits.length === 4) {
+              void executeReauthAction(reauthAction, {
+                method: "pin",
+                pin: digits,
+              });
+            }
+          }}
+          showBiometric={canUseBiometrics}
+          subtitle="Enter your current 4-digit PIN to confirm this security change."
+          title="Verify current PIN"
+          value={reauthPin}
+        />
+        {error ? (
+          <View accessibilityRole="alert" style={styles.errorPanel}>
+            <View style={styles.errorThread} />
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : null}
+        <View style={styles.actions}>
+          {canUseBiometrics ? (
+            <ActionButton
+              disabled={saving}
+              icon={biometricIcon}
+              label={`Verify with ${biometricLabel}`}
+              loading={saving}
+              onPress={() =>
+                void executeReauthAction(reauthAction, {
+                  method: "biometric",
+                })
+              }
+            />
+          ) : null}
+          <ActionButton
+            disabled={saving}
+            label="Cancel"
+            onPress={() => {
+              setReauthAction(null);
+              setReauthPin("");
+              setError(null);
+            }}
+            tone="quiet"
+          />
+        </View>
       </View>
     );
   }
