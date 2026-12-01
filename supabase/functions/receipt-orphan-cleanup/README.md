@@ -17,8 +17,10 @@ Deployment requirements:
   Edge Function environment;
 - invoke with `POST`, a valid deployment authorization token, and the matching
   `x-cleanup-secret` header;
-- schedule daily only after the Stage 4 migration and two-user Storage/RLS tests
-  pass in development.
+- append `?dry_run=true` when verifying in staging to inspect candidate counts
+  without deleting Storage objects or database rows;
+- schedule daily only after the Stage 4 migration, two-user Storage/RLS tests,
+  and staging dry-run/live verification pass.
 
 Never expose the cleanup secret or service-role key through an
 `EXPO_PUBLIC_*` variable.

@@ -65,6 +65,14 @@ export const UI_PREVIEW_ENABLED = resolvedRuntime.uiPreviewEnabled;
 /** Public bot handle (no "@"); only used to build the t.me deep link. */
 export const TELEGRAM_BOT_USERNAME = resolvedRuntime.telegramBotUsername;
 
+/** Optional hosted Privacy Policy URL for Google Play & external viewing. */
+export const PRIVACY_POLICY_URL =
+  process.env.EXPO_PUBLIC_PRIVACY_POLICY_URL?.trim() || undefined;
+
+/** Optional hosted Account Deletion instructions URL for Google Play Data Safety. */
+export const ACCOUNT_DELETION_URL =
+  process.env.EXPO_PUBLIC_ACCOUNT_DELETION_URL?.trim() || undefined;
+
 export function getSupabaseRuntimeConfig() {
   const url = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
   const anonKey = process.env.EXPO_PUBLIC_SUPABASE_KEY?.trim();

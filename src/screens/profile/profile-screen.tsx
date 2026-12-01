@@ -11,7 +11,15 @@ import { PageHeading } from "@/components/finance/page-heading";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { TelegramConnectionPanel } from "@/components/finance/telegram-connection-panel";
-import { UI_PREVIEW_ENABLED } from "@/config/runtime";
+import {
+  ACCOUNT_DELETION_URL,
+  PRIVACY_POLICY_URL,
+  UI_PREVIEW_ENABLED,
+} from "@/config/runtime";
+import {
+  ACCOUNT_DELETION_CONFIRMATION_TEXT,
+  deleteAccountWithReauth,
+} from "@/features/auth/account-deletion";
 import { changePasswordWithReauth } from "@/features/auth/recovery-links";
 import { useAppLock } from "@/context/app-lock-context";
 import { useOffline } from "@/context/offline-context";
@@ -20,22 +28,29 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTelegramConnection } from "@/hooks/use-telegram-connection";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { ROUTES } from "@/navigation/route-names";
-import { supabaseChangePasswordWithReauth } from "@/services/supabase/auth-service";
+import { wipeLocalUserData } from "@/services/offline/offline-store";
+import {
+  supabaseChangePasswordWithReauth,
+  supabaseDeleteAccount,
+  supabaseSignIn,
+} from "@/services/supabase/auth-service";
 import { CURRENCY_OPTIONS, useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
+import * as SecureStore from "expo-secure-store";
 import { router } from "expo-router";
 import type { ComponentRef, ReactNode } from "react";
 import { useCallback, useRef, useState } from "react";
 import {
   Alert,
   Keyboard,
+  Linking,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -47,20 +62,14 @@ type ProfileSheet =
   | "accounts"
   | "name"
   | "currency"
-  | "notifications"
   | "appearance"
   | "security"
   | "password"
   | "connections"
   | "privacy"
+  | "privacy_policy"
+  | "delete_account"
   | "none";
-
-type NotificationPreferences = {
-  confirmations: boolean;
-  failures: boolean;
-  goals: boolean;
-  weeklySummary: boolean;
-};
 
 function getInitials(name?: string) {
   if (!name) return "?";
@@ -152,48 +161,6 @@ function SettingRow({
   );
 }
 
-function NotificationRow({
-  description,
-  label,
-  onChange,
-  value,
-}: {
-  description: string;
-  label: string;
-  onChange: (value: boolean) => void;
-  value: boolean;
-}) {
-  const { palette } = useTheme();
-  const styles = useStyles(createStyles);
-  return (
-    <View style={styles.toggleRow}>
-      <View
-        style={[
-          styles.toggleSignal,
-          {
-            backgroundColor: value ? palette.signalMoss : palette.lineStrong,
-          },
-        ]}
-      />
-      <View style={styles.toggleCopy}>
-        <Text style={styles.toggleLabel}>{label}</Text>
-        <Text style={styles.toggleDescription}>{description}</Text>
-      </View>
-      <Switch
-        accessibilityLabel={label}
-        ios_backgroundColor={palette.line}
-        onValueChange={(nextValue) => {
-          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          onChange(nextValue);
-        }}
-        thumbColor={value ? palette.text : palette.textQuiet}
-        trackColor={{ false: palette.line, true: palette.lineStrong }}
-        value={value}
-      />
-    </View>
-  );
-}
-
 function ReadinessRow({
   description,
   label,
@@ -260,13 +227,12 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const newPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const confirmPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
-  const [notifications, setNotifications] =
-    useState<NotificationPreferences>({
-      confirmations: true,
-      failures: true,
-      goals: false,
-      weeklySummary: false,
-    });
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deletePasswordVisible, setDeletePasswordVisible] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteSaving, setDeleteSaving] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteConfirmRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const displayName =
     user?.fullName?.trim() ||
@@ -290,14 +256,22 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
     setPasswordError(null);
   }, []);
 
+  const resetDeleteForm = useCallback(() => {
+    setDeletePassword("");
+    setDeletePasswordVisible(false);
+    setDeleteConfirmation("");
+    setDeleteError(null);
+  }, []);
+
   const openSheet = useCallback(
     (sheet: ProfileSheet) => {
       if (sheet === "name") setNameInput(user?.fullName ?? "");
       if (sheet === "password") resetPasswordForm();
+      if (sheet === "delete_account") resetDeleteForm();
       setActiveSheet(sheet);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     },
-    [resetPasswordForm, user?.fullName],
+    [resetDeleteForm, resetPasswordForm, user?.fullName],
   );
 
   const closeSheet = useCallback(() => setActiveSheet("none"), []);
@@ -370,6 +344,109 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       );
     } finally {
       setPasswordSaving(false);
+    }
+  };
+
+  const openExternalLegalUrl = useCallback(
+    async (url: string | undefined, fallbackTitle: string, fallbackBody: string) => {
+      if (url) {
+        try {
+          await Linking.openURL(url);
+          return;
+        } catch {
+          // Fall through to inline information if URL cannot be opened.
+        }
+      }
+      Alert.alert(fallbackTitle, fallbackBody);
+    },
+    [],
+  );
+
+  const clearDeletedUserAppLock = useCallback(async (userId: string) => {
+    const store = useAppStore.getState();
+    if (store.appLockOwnerUserId === userId || store.appLockEnabled) {
+      store.setAppLockEnabled(false);
+      store.setAppLockPin(null);
+      store.setAppLockOwnerUserId(null);
+      store.setAppLockUseBiometrics(false);
+    }
+    if (Platform.OS !== "web") {
+      await Promise.allSettled([
+        SecureStore.deleteItemAsync(`finance_tracker_app_lock_pin_${userId}`),
+        SecureStore.deleteItemAsync(
+          `finance_tracker_app_lock_attempts_${userId}`,
+        ),
+      ]);
+    }
+  }, []);
+
+  const handleDeleteAccount = async () => {
+    Keyboard.dismiss();
+    setDeleteError(null);
+
+    if (!user?.uid || !user.email) {
+      setDeleteError("Sign in again before deleting your account.");
+      return;
+    }
+
+    if (
+      deleteConfirmation.trim().toLocaleUpperCase() !==
+      ACCOUNT_DELETION_CONFIRMATION_TEXT
+    ) {
+      setDeleteError(
+        `Type "${ACCOUNT_DELETION_CONFIRMATION_TEXT}" to confirm permanent deletion.`,
+      );
+      return;
+    }
+
+    if (!deletePassword) {
+      setDeleteError("Enter your current password to verify your identity.");
+      return;
+    }
+
+    try {
+      setDeleteSaving(true);
+      if (UI_PREVIEW_ENABLED) {
+        await deleteAccountWithReauth({
+          email: user.email,
+          invokeDeleteAccount: async () => undefined,
+          password: deletePassword,
+          signOut,
+          verifyCurrentPassword: async () => undefined,
+          wipeLocalData: async () => {
+            await clearDeletedUserAppLock(user.uid);
+            await wipeLocalUserData(user.uid);
+          },
+        });
+      } else {
+        await deleteAccountWithReauth({
+          email: user.email,
+          invokeDeleteAccount: async (password) => {
+            await supabaseDeleteAccount(password);
+          },
+          password: deletePassword,
+          signOut,
+          verifyCurrentPassword: async (email, password) => {
+            await supabaseSignIn(email, password);
+          },
+          wipeLocalData: async () => {
+            await clearDeletedUserAppLock(user.uid);
+            await wipeLocalUserData(user.uid);
+          },
+        });
+      }
+
+      resetDeleteForm();
+      closeSheet();
+      router.replace(ROUTES.AUTH as never);
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error
+          ? error.message
+          : "Could not delete your account. Your data is still intact; try again.",
+      );
+    } finally {
+      setDeleteSaving(false);
     }
   };
 
@@ -531,7 +608,7 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
           </View>
         </View>
 
-        <SettingsSection label="Money and attention">
+        <SettingsSection label="Money and display">
           <SettingRow
             description="Switch the active account, set opening balances, or add new accounts."
             icon="wallet-outline"
@@ -547,14 +624,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             onPress={() => openSheet("currency")}
             signal={palette.signalMoss}
             value={currency.code}
-          />
-          <SettingRow
-            description="Preview only — local switches do not send alerts yet."
-            icon="bell-outline"
-            label="Notifications (Preview)"
-            onPress={() => openSheet("notifications")}
-            signal={palette.signalAmber}
-            value="Preview"
           />
           <SettingRow
             description="Theme, text size, font, and background effects."
@@ -595,12 +664,20 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             value={securitySummary}
           />
           <SettingRow
-            description="Receipt privacy, AI review boundaries, export, and retention."
+            description="Receipt privacy, AI opt-in boundaries, and data deletion."
             icon="file-lock-outline"
             label="Data controls"
             onPress={() => openSheet("privacy")}
             signal={palette.signalViolet}
-            value="Review"
+            value="Active"
+          />
+          <SettingRow
+            description="How Finance Tracker processes, protects, and deletes your data."
+            icon="file-document-outline"
+            label="Privacy Policy"
+            onPress={() => openSheet("privacy_policy")}
+            signal={palette.signalCyan}
+            value="Read"
           />
           <SettingRow
             description="Verify your current password to set a new one."
@@ -617,6 +694,13 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             icon="logout"
             label="Log out"
             onPress={handleLogout}
+            signal={palette.textMuted}
+          />
+          <SettingRow
+            description="Permanently erase your account, receipts, goals, and transactions."
+            icon="account-remove-outline"
+            label="Delete account"
+            onPress={() => openSheet("delete_account")}
             signal={palette.expense}
             tone="danger"
           />
@@ -700,45 +784,6 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       </FinanceSheet>
 
       <FinanceSheet
-        description="These switches are a preview only. They are local state and do not send notifications yet."
-        onClose={closeSheet}
-        title="Notifications (Preview)"
-        visible={activeSheet === "notifications"}>
-        <NotificationRow
-          description="A receipt after a transaction is recorded."
-          label="Transaction confirmations"
-          onChange={(confirmations) =>
-            setNotifications((current) => ({ ...current, confirmations }))
-          }
-          value={notifications.confirmations}
-        />
-        <NotificationRow
-          description="Only failed writes, parsing, or receipt processing."
-          label="Failure alerts"
-          onChange={(failures) =>
-            setNotifications((current) => ({ ...current, failures }))
-          }
-          value={notifications.failures}
-        />
-        <NotificationRow
-          description="Upcoming targets and evidence-based risk."
-          label="Goal reminders"
-          onChange={(goals) =>
-            setNotifications((current) => ({ ...current, goals }))
-          }
-          value={notifications.goals}
-        />
-        <NotificationRow
-          description="A quiet summary rather than daily noise."
-          label="Weekly summary"
-          onChange={(weeklySummary) =>
-            setNotifications((current) => ({ ...current, weeklySummary }))
-          }
-          value={notifications.weeklySummary}
-        />
-      </FinanceSheet>
-
-      <FinanceSheet
         description="Link one Telegram account with a short-lived, single-use code. You can disconnect at any time."
         onClose={closeSheet}
         title="Connections"
@@ -747,33 +792,227 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       </FinanceSheet>
 
       <FinanceSheet
-        description="What protects your data today, and what is still to come."
+        description="How your financial records, private receipts, and optional integrations are protected."
         onClose={closeSheet}
         title="Data controls"
         visible={activeSheet === "privacy"}>
         <ReadinessRow
-          description="Database rows are queried under the signed-in user boundary."
+          description="Database rows are isolated to your signed-in account and personal workspace via Postgres RLS."
           label="Transaction ownership"
           status="Active"
           statusColor={palette.income}
         />
         <ReadinessRow
-          description="Receipts are stored in a private bucket and opened through short-lived signed links."
+          description="Receipts live in a private bucket opened only through 60-second signed links; stale uploads expire after 7 days."
           label="Private receipts"
           status="Active"
           statusColor={palette.income}
         />
         <ReadinessRow
-          description="Parsed and AI-suggested fields are saved as drafts that need your confirmation."
+          description="Parsed and optional opt-in Gemini AI fields remain drafts until you confirm them."
           label="Review before apply"
           status="Active"
           statusColor={palette.income}
         />
         <ReadinessRow
-          description="Portable export, retention, and account deletion are not available yet."
-          label="Export and deletion"
-          status="Planned"
-          statusColor={palette.textQuiet}
+          description="Permanent self-service deletion removes your private receipts, database rows, local cache, and Auth account."
+          label="Account deletion"
+          status="Active"
+          statusColor={palette.income}
+        />
+        <View style={styles.sheetActions}>
+          <ActionButton
+            icon="file-document-outline"
+            label="Read Privacy Policy"
+            onPress={() => openSheet("privacy_policy")}
+            tone="quiet"
+          />
+          <ActionButton
+            icon="open-in-new"
+            label="Web deletion guide"
+            onPress={() =>
+              void openExternalLegalUrl(
+                ACCOUNT_DELETION_URL,
+                "Account deletion guide",
+                "Delete your account anytime inside the app under Profile → Session → Delete account, or follow the published steps in docs/legal/ACCOUNT_DELETION.md when deleting from the web.",
+              )
+            }
+            tone="quiet"
+          />
+          <ActionButton
+            icon="account-remove-outline"
+            label="Delete account"
+            onPress={() => openSheet("delete_account")}
+            tone="danger"
+          />
+        </View>
+      </FinanceSheet>
+
+      <FinanceSheet
+        description="Summary of data collection, storage, optional AI assistance, and your deletion rights."
+        onClose={closeSheet}
+        title="Privacy Policy"
+        visible={activeSheet === "privacy_policy"}>
+        <ReadinessRow
+          description="Email, profile name, signup region, workspace, accounts, transactions, and goals are stored in Supabase Postgres under Row-Level Security."
+          label="Core ledger & account"
+          status="Encrypted"
+          statusColor={palette.income}
+        />
+        <ReadinessRow
+          description="Uploaded PDF/image receipts are stored in the private transaction-receipts bucket and opened via 60-second signed URLs. Orphaned uploads are purged after 7 days."
+          label="Private receipt storage"
+          status="Private"
+          statusColor={palette.income}
+        />
+        <ReadinessRow
+          description="Linking Telegram is optional and revocable. Gemini AI parsing in Telegram is off by default until you send /ai on, and only sends the single message text—never account balances."
+          label="Telegram & optional AI"
+          status="Opt-in"
+          statusColor={palette.signalCyan}
+        />
+        <ReadinessRow
+          description="Finance Tracker never reads SMS messages, never uses Android notification listeners, and never sells or shares data for advertising."
+          label="No SMS or ad tracking"
+          status="Verified"
+          statusColor={palette.income}
+        />
+        <View style={styles.sheetActions}>
+          <ActionButton
+            icon="open-in-new"
+            label={
+              PRIVACY_POLICY_URL
+                ? "Open full Privacy Policy"
+                : "Full policy details"
+            }
+            onPress={() =>
+              void openExternalLegalUrl(
+                PRIVACY_POLICY_URL,
+                "Privacy Policy",
+                "The complete Privacy Policy is maintained in docs/legal/PRIVACY_POLICY.md and hosted for Google Play Store listings.",
+              )
+            }
+            tone="quiet"
+          />
+          <ActionButton
+            icon="account-remove-outline"
+            label="Account deletion options"
+            onPress={() => openSheet("delete_account")}
+            tone="danger"
+          />
+        </View>
+      </FinanceSheet>
+
+      <FinanceSheet
+        description="This permanently removes your login, workspace, transactions, goals, Telegram link, and private receipt files. This cannot be undone."
+        onClose={() => {
+          if (deleteSaving) return;
+          resetDeleteForm();
+          closeSheet();
+        }}
+        title="Delete account"
+        visible={activeSheet === "delete_account"}>
+        <View style={styles.deleteWarningPanel}>
+          <View style={styles.passwordErrorSignal} />
+          <View style={styles.deleteWarningCopy}>
+            <Text style={styles.deleteWarningTitle}>
+              What will be permanently deleted
+            </Text>
+            <Text style={styles.deleteWarningText}>
+              • Your authentication account ({user?.email ?? "signed-in user"}) and profile{"\n"}
+              • Your personal workspace, accounts, transactions, drafts, and goals{"\n"}
+              • All private receipt files in transaction-receipts{"\n"}
+              • Linked Telegram connections and local offline data / App Lock PIN on this device
+            </Text>
+          </View>
+        </View>
+        <FinanceField
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Current password"
+          onChangeText={(value) => {
+            setDeletePassword(value);
+            setDeleteError(null);
+          }}
+          onSubmitEditing={() => deleteConfirmRef.current?.focus()}
+          placeholder="Enter current password"
+          returnKeyType="next"
+          secureTextEntry={!deletePasswordVisible}
+          textContentType="password"
+          trailing={
+            <Pressable
+              accessibilityLabel={
+                deletePasswordVisible
+                  ? "Hide current password"
+                  : "Show current password"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() =>
+                setDeletePasswordVisible((visible) => !visible)
+              }
+              style={({ pressed }) => [
+                styles.passwordToggle,
+                { opacity: pressed ? 0.5 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={palette.textMuted}
+                name={deletePasswordVisible ? "eye-off-outline" : "eye-outline"}
+                size={21}
+              />
+            </Pressable>
+          }
+          value={deletePassword}
+        />
+        <FinanceField
+          autoCapitalize="characters"
+          autoCorrect={false}
+          inputRef={deleteConfirmRef}
+          label={`Type ${ACCOUNT_DELETION_CONFIRMATION_TEXT} to confirm`}
+          onChangeText={(value) => {
+            setDeleteConfirmation(value);
+            setDeleteError(null);
+          }}
+          onSubmitEditing={() => void handleDeleteAccount()}
+          placeholder={ACCOUNT_DELETION_CONFIRMATION_TEXT}
+          returnKeyType="done"
+          value={deleteConfirmation}
+        />
+        {deleteError ? (
+          <View accessibilityRole="alert" style={styles.passwordErrorPanel}>
+            <View style={styles.passwordErrorSignal} />
+            <MaterialCommunityIcons
+              color={palette.expense}
+              name="alert-circle-outline"
+              size={17}
+            />
+            <Text style={styles.passwordErrorText}>{deleteError}</Text>
+          </View>
+        ) : null}
+        <ActionButton
+          disabled={
+            !deletePassword ||
+            deleteConfirmation.trim().toLocaleUpperCase() !==
+              ACCOUNT_DELETION_CONFIRMATION_TEXT
+          }
+          icon="account-remove-outline"
+          label="Permanently delete account"
+          loading={deleteSaving}
+          onPress={() => void handleDeleteAccount()}
+          tone="danger"
+        />
+        <ActionButton
+          disabled={deleteSaving}
+          icon="open-in-new"
+          label="Web account deletion link"
+          onPress={() =>
+            void openExternalLegalUrl(
+              ACCOUNT_DELETION_URL,
+              "Web account deletion",
+              "Outside the app, account deletion instructions are published in docs/legal/ACCOUNT_DELETION.md and linked on the Google Play Store listing.",
+            )
+          }
+          tone="quiet"
         />
       </FinanceSheet>
 
@@ -1164,26 +1403,30 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     justifyContent: "center",
     width: 26,
   },
-  toggleRow: {
-    alignItems: "center",
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    flexDirection: "row",
-    minHeight: 72,
-    paddingVertical: 12,
+  sheetActions: {
+    gap: 10,
+    marginTop: 14,
   },
-  toggleSignal: { height: 28, marginRight: 13, width: 1 },
-  toggleCopy: { flex: 1, gap: 4, marginRight: 12, minWidth: 0 },
-  toggleLabel: {
+  deleteWarningPanel: {
+    backgroundColor: withAlpha(palette.expense, 0.05),
+    borderColor: withAlpha(palette.expense, 0.28),
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    paddingLeft: 16,
+    position: "relative",
+  },
+  deleteWarningCopy: { gap: 6 },
+  deleteWarningTitle: {
     color: palette.text,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(12),
+    fontSize: fs(13),
   },
-  toggleDescription: {
-    color: palette.textQuiet,
+  deleteWarningText: {
+    color: palette.textMuted,
     fontFamily: fonts.body,
-    fontSize: fs(9),
-    lineHeight: lh(9, 14),
+    fontSize: fs(12),
+    lineHeight: lh(12, 18),
   },
   readinessRow: {
     alignItems: "stretch",

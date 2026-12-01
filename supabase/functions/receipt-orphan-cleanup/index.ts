@@ -1,3 +1,4 @@
+// eslint-disable-next-line import/no-unresolved
 import { createClient } from "npm:@supabase/supabase-js@2.99.1";
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -45,6 +46,9 @@ Deno.serve(async (request) => {
     return json(401, { error: "UNAUTHORIZED", request_id: requestId });
   }
 
+  const url = new URL(request.url);
+  const dryRun = url.searchParams.get("dry_run") === "true";
+
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
@@ -71,21 +75,23 @@ Deno.serve(async (request) => {
 
   let removed = 0;
   let failed = 0;
-  for (const attachment of stale ?? []) {
-    const { error: storageError } = await admin.storage
-      .from(attachment.storage_bucket)
-      .remove([attachment.storage_path]);
-    if (storageError) {
-      failed += 1;
-      continue;
-    }
+  if (!dryRun) {
+    for (const attachment of stale ?? []) {
+      const { error: storageError } = await admin.storage
+        .from(attachment.storage_bucket)
+        .remove([attachment.storage_path]);
+      if (storageError) {
+        failed += 1;
+        continue;
+      }
 
-    const { error: deleteError } = await admin
-      .from("transaction_attachments")
-      .delete()
-      .eq("id", attachment.id);
-    if (deleteError) failed += 1;
-    else removed += 1;
+      const { error: deleteError } = await admin
+        .from("transaction_attachments")
+        .delete()
+        .eq("id", attachment.id);
+      if (deleteError) failed += 1;
+      else removed += 1;
+    }
   }
 
   // Receipt photos sent to the Telegram bot whose draft was deleted outside the
@@ -108,26 +114,31 @@ Deno.serve(async (request) => {
     .limit(BATCH_SIZE);
   if (deletedError || expiredError) photosFailed += 1;
 
-  for (const photo of [...(deletedDrafts ?? []), ...(expiredDrafts ?? [])]) {
-    const { error: storageError } = await admin.storage
-      .from("transaction-receipts")
-      .remove([photo.storage_path]);
-    if (storageError) {
-      photosFailed += 1;
-      continue;
+  const candidatePhotos = [...(deletedDrafts ?? []), ...(expiredDrafts ?? [])];
+  if (!dryRun) {
+    for (const photo of candidatePhotos) {
+      const { error: storageError } = await admin.storage
+        .from("transaction-receipts")
+        .remove([photo.storage_path]);
+      if (storageError) {
+        photosFailed += 1;
+        continue;
+      }
+      const { error: rowError } = await admin
+        .from("draft_receipts")
+        .delete()
+        .eq("id", photo.id);
+      if (rowError) photosFailed += 1;
+      else photosRemoved += 1;
     }
-    const { error: rowError } = await admin
-      .from("draft_receipts")
-      .delete()
-      .eq("id", photo.id);
-    if (rowError) photosFailed += 1;
-    else photosRemoved += 1;
   }
 
   return json(200, {
+    dry_run: dryRun,
     failed,
     inspected: stale?.length ?? 0,
     photos_failed: photosFailed,
+    photos_inspected: candidatePhotos.length,
     photos_removed: photosRemoved,
     removed,
     request_id: requestId,

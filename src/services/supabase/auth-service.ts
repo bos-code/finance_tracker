@@ -1,4 +1,7 @@
+import type { ApiResult } from "@/contracts/backend";
+import { ACCOUNT_DELETION_CONFIRMATION_TEXT } from "@/features/auth/account-deletion";
 import { changePasswordWithReauth } from "@/features/auth/recovery-links";
+import { BackendError, toBackendError } from "@/services/backend/errors";
 import { supabaseClient } from "./supabase-client";
 
 export async function supabaseSignIn(email: string, password: string) {
@@ -132,4 +135,123 @@ export async function supabaseChangePasswordWithReauth({
       await supabaseSignIn(userEmail, password);
     },
   });
+}
+
+export type DeleteAccountResponse = {
+  deleted: true;
+  deleted_storage_objects: number;
+  user_id: string;
+};
+
+async function extractEdgeFunctionFailure(error: unknown): Promise<BackendError> {
+  const context =
+    error && typeof error === "object" && "context" in error
+      ? (error as { context?: unknown }).context
+      : null;
+
+  if (
+    context &&
+    typeof context === "object" &&
+    "json" in context &&
+    typeof (context as { json?: unknown }).json === "function"
+  ) {
+    try {
+      const payload = (await (
+        context as { clone?: () => { json: () => Promise<unknown> }; json: () => Promise<unknown> }
+      ).clone?.().json?.()) ?? (await (context as { json: () => Promise<unknown> }).json());
+
+      if (
+        payload &&
+        typeof payload === "object" &&
+        "ok" in payload &&
+        payload.ok === false &&
+        "error" in payload &&
+        payload.error &&
+        typeof payload.error === "object"
+      ) {
+        const errObj = payload.error as {
+          code?: unknown;
+          message?: unknown;
+          retryable?: unknown;
+        };
+        if (typeof errObj.message === "string" && errObj.message.trim()) {
+          return new BackendError({
+            cause: error,
+            code:
+              typeof errObj.code === "string"
+                ? (errObj.code as BackendError["code"])
+                : "INTERNAL_ERROR",
+            message: errObj.message,
+            retryable: Boolean(errObj.retryable),
+          });
+        }
+      }
+    } catch {
+      // Fall back to standard error normalization below.
+    }
+  }
+
+  return toBackendError(error, "INTERNAL_ERROR");
+}
+
+export async function supabaseDeleteAccount(
+  password: string,
+): Promise<DeleteAccountResponse> {
+  const { data: userResult, error: userError } = await supabaseClient.auth.getUser();
+  if (userError || !userResult.user?.email) {
+    throw new BackendError({
+      cause: userError,
+      code: "AUTHENTICATION_REQUIRED",
+      message: "Sign in again before deleting your account.",
+    });
+  }
+
+  try {
+    await supabaseSignIn(userResult.user.email, password);
+  } catch (error) {
+    const message =
+      error && typeof error === "object" && "message" in error
+        ? String((error as { message?: unknown }).message ?? "").toLowerCase()
+        : "";
+    if (message.includes("invalid login credentials")) {
+      throw new BackendError({
+        cause: error,
+        code: "AUTHENTICATION_REQUIRED",
+        message: "Current password is incorrect.",
+      });
+    }
+    throw toBackendError(error, "AUTHENTICATION_REQUIRED");
+  }
+
+  const { data, error } = await supabaseClient.functions.invoke<
+    ApiResult<DeleteAccountResponse>
+  >("delete-account", {
+    body: {
+      confirmation: ACCOUNT_DELETION_CONFIRMATION_TEXT,
+      password,
+    },
+  });
+
+  if (error) {
+    throw await extractEdgeFunctionFailure(error);
+  }
+
+  if (!data) {
+    throw new BackendError({
+      code: "INTERNAL_ERROR",
+      message: "Account deletion returned no response. Please try again.",
+      retryable: true,
+    });
+  }
+
+  if (!data.ok) {
+    throw new BackendError({
+      code: data.error.code,
+      fieldErrors: data.error.field_errors,
+      message: data.error.message,
+      retryable: data.error.retryable,
+    });
+  }
+
+  return data.data;
 }
