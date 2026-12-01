@@ -1,7 +1,18 @@
-import type {
-  TransactionDraftInsert,
-  TransactionInsert,
+import {
+  formatTransactionSourceLabel,
+  type TransactionDraftFields,
+  type TransactionDraftInsert,
+  type TransactionDraftLifecycle,
+  type TransactionInsert,
+  type TransactionSource,
+  type TransactionType,
 } from "../../../src/contracts/backend.ts";
+import {
+  ALL_CATEGORIES,
+  EXPENDITURE_CATEGORIES,
+  REVENUE_CATEGORIES,
+  type Category,
+} from "../../../src/constants/categories.ts";
 import {
   aiFillableFieldsFor,
   aiSuggestedFieldNames,
@@ -27,6 +38,7 @@ import {
   type ChatDraft,
 } from "../../../src/features/drafts/chat-confirmation.ts";
 import { buildTransactionDraftInsert } from "../../../src/features/drafts/draft-capture.ts";
+import { applyDraftCorrections } from "../../../src/features/drafts/draft-review.ts";
 import { DEFAULT_CATEGORY_RULES } from "../../../src/features/drafts/transaction-parser.ts";
 import type { AssistantPort } from "./assistant.ts";
 
@@ -111,6 +123,34 @@ export type DiscardOutcome =
   | "not_found"
   | "not_linked";
 
+export type ReportTransaction = {
+  id: string;
+  type: TransactionType;
+  amount: number;
+  base_amount: number;
+  currency_code: string;
+  base_currency_code: string;
+  category_id: string;
+  note: string;
+  transaction_date: string;
+  source: TransactionSource;
+  created_at: string;
+};
+
+export type UndoOutcome =
+  | "undone"
+  | "already_undone"
+  | "not_eligible"
+  | "not_found"
+  | "not_linked";
+
+export type DraftFieldsUpdate = {
+  extracted_fields: TransactionDraftFields;
+  lifecycle: TransactionDraftLifecycle;
+  missing_fields: string[];
+  overall_confidence: number;
+};
+
 export interface ChannelStore {
   claimEvent(eventId: string, actorId: string): Promise<ClaimOutcome>;
   finishEvent(
@@ -156,6 +196,32 @@ export interface ChannelStore {
     providerUserId: string,
     draftId: string,
   ): Promise<DiscardOutcome>;
+  /** Confirmed, non-deleted transactions in [fromDate, toDate] owned by connection. */
+  listConfirmedTransactionsInRange(
+    connection: ActiveConnection,
+    fromDate: string,
+    toDate: string,
+  ): Promise<ReportTransaction[]>;
+  /** Latest confirmed, non-deleted transactions owned by connection. */
+  listRecentTransactions(
+    connection: ActiveConnection,
+    limit: number,
+  ): Promise<ReportTransaction[]>;
+  /** Latest active Telegram-sourced transaction owned by connection. */
+  findLastUndoableTransaction(
+    connection: ActiveConnection,
+  ): Promise<ReportTransaction | null>;
+  /** Atomically soft-deletes an active Telegram-sourced transaction via RPC. */
+  undoTransaction(
+    providerUserId: string,
+    transactionId: string,
+  ): Promise<UndoOutcome>;
+  /** Updates editable fields on an unconfirmed, unexpired draft owned by connection. */
+  updateDraftFields(
+    connection: ActiveConnection,
+    draftId: string,
+    update: DraftFieldsUpdate,
+  ): Promise<ChatDraft | null>;
 }
 
 export type HandlerDeps = {
@@ -199,6 +265,8 @@ export const MESSAGES = {
   alreadyLinked:
     "This chat is already linked to your Finance Tracker account. Send /help to see what I can do.",
   alreadySaved: "This draft is already saved to your ledger.",
+  categoryNoPendingDraft:
+    "No open draft is waiting to update. Send a message like “spent 2500 on lunch” first.",
   discarded: "Discarded. Nothing was saved to your ledger.",
   draftExpired:
     "That draft expired. Send the message again to make a new one.",
@@ -214,6 +282,12 @@ export const MESSAGES = {
     "",
     "Or send a photo of a receipt and I’ll read it (with AI assistance on) and attach it.",
     "",
+    "/today – confirmed totals for today",
+    "/week – confirmed totals for this week",
+    "/month – confirmed totals for this month",
+    "/recent – latest confirmed transactions",
+    "/category <name> – set the category on your latest draft",
+    "/undo – undo your last Telegram transaction",
     "/drafts – review and save waiting drafts",
     "/ask – ask how to use Finance Tracker",
     "/ai on|off – allow or stop AI assistance",
@@ -253,6 +327,15 @@ export const MESSAGES = {
   notLinkedDisconnect: "This chat isn’t linked, so there is nothing to disconnect.",
   privateOnly: "Please message me in a private chat to use Finance Tracker.",
   tooLong: "That message is too long. Please keep it under 4,000 characters.",
+  undoAlreadyDone: "That transaction was already undone.",
+  undoCancelled: "Cancelled. Nothing was removed from your ledger.",
+  undoDone:
+    "✅ Undone. That Telegram transaction was removed from your ledger.",
+  undoGone: "That transaction is no longer available.",
+  undoNone:
+    "No active Telegram transaction was found to undo. Transactions added in the app or web can be removed there.",
+  undoNotEligible:
+    "Only active transactions added from Telegram can be undone here. Entries from the app or web must be removed there.",
   unknownCommand: "I don’t know that command. Send /help to see what I can do.",
   welcome:
     "Welcome to Finance Tracker. To connect your account, open the app → Profile → Connections → Telegram, then send /link followed by the code.",
@@ -339,19 +422,359 @@ export function draftReply(
 }
 
 const CALLBACK_PATTERN =
-  /^([sd]):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  /^([sduc]):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
-/** Button payloads are "s:<draft id>" (save) and "d:<draft id>" (discard). */
+/** Button payloads carry an action prefix ("s", "d", "u", "c") and a UUID. */
 export function parseCallbackData(data: string | undefined) {
   const match = data ? CALLBACK_PATTERN.exec(data) : null;
   if (!match) return null;
-  return {
-    action: match[1].toLowerCase() === "s" ? ("save" as const) : ("discard" as const),
-    draftId: match[2].toLowerCase(),
-  };
+  const prefix = match[1].toLowerCase();
+  const id = match[2].toLowerCase();
+  if (prefix === "s") return { action: "save" as const, draftId: id };
+  if (prefix === "d") return { action: "discard" as const, draftId: id };
+  if (prefix === "u") {
+    return { action: "undo_confirm" as const, transactionId: id };
+  }
+  return { action: "undo_cancel" as const, transactionId: id };
 }
 
 const DRAFT_LIST_LIMIT = 5;
+const RECENT_LIST_LIMIT = 5;
+
+const CATEGORY_INPUT_ALIASES: Record<string, string> = {
+  education: "school",
+  food: "eat",
+  housing: "house",
+};
+
+function toMinor(amount: number): number {
+  return Math.round(Number(amount) * 100);
+}
+
+function formatMinorAmount(minor: number): string {
+  const value = minor / 100;
+  return value.toLocaleString("en-US", {
+    maximumFractionDigits: 2,
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
+  });
+}
+
+function formatUtcDate(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(date.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function periodRange(period: "today" | "week" | "month", now: Date) {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const day = now.getUTCDate();
+
+  if (period === "today") {
+    const today = formatUtcDate(now);
+    return { fromDate: today, label: `Today (${today})`, toDate: today };
+  }
+  if (period === "week") {
+    const weekday = now.getUTCDay();
+    const diffToMonday = (weekday + 6) % 7;
+    const monday = new Date(Date.UTC(year, month, day - diffToMonday));
+    const sunday = new Date(Date.UTC(year, month, day - diffToMonday + 6));
+    const fromDate = formatUtcDate(monday);
+    const toDate = formatUtcDate(sunday);
+    return {
+      fromDate,
+      label: `This week (${fromDate} to ${toDate})`,
+      toDate,
+    };
+  }
+  const firstDay = new Date(Date.UTC(year, month, 1));
+  const lastDay = new Date(Date.UTC(year, month + 1, 0));
+  const fromDate = formatUtcDate(firstDay);
+  const toDate = formatUtcDate(lastDay);
+  return {
+    fromDate,
+    label: `This month (${fromDate} to ${toDate})`,
+    toDate,
+  };
+}
+
+function formatPeriodReport(
+  label: string,
+  baseCurrency: string,
+  transactions: ReportTransaction[],
+): string {
+  let incomeMinor = 0;
+  let expenseMinor = 0;
+  let includedCount = 0;
+  let excludedCount = 0;
+  const expenseByCategory = new Map<string, number>();
+
+  for (const tx of transactions) {
+    if (tx.base_currency_code !== baseCurrency) {
+      excludedCount += 1;
+      continue;
+    }
+    includedCount += 1;
+    const minor = toMinor(tx.base_amount);
+    if (tx.type === "Revenue") {
+      incomeMinor += minor;
+    } else {
+      expenseMinor += minor;
+      expenseByCategory.set(
+        tx.category_id,
+        (expenseByCategory.get(tx.category_id) ?? 0) + minor,
+      );
+    }
+  }
+
+  if (includedCount === 0 && excludedCount === 0) {
+    return `${label}: No confirmed transactions yet.`;
+  }
+
+  const lines = [
+    `${label} · ${plural(includedCount, "confirmed transaction")}`,
+    `Income: ${formatMinorAmount(incomeMinor)} ${baseCurrency}`,
+    `Expenses: ${formatMinorAmount(expenseMinor)} ${baseCurrency}`,
+    `Net: ${formatMinorAmount(incomeMinor - expenseMinor)} ${baseCurrency}`,
+  ];
+
+  if (expenseMinor > 0 && expenseByCategory.size > 0) {
+    const top = [...expenseByCategory.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([catId, minor]) => {
+        const catLabel = ALL_CATEGORIES[catId]?.label ?? catId;
+        return `${catLabel} (${formatMinorAmount(minor)} ${baseCurrency})`;
+      })
+      .join(", ");
+    lines.push(`Top spending: ${top}`);
+  }
+
+  if (excludedCount > 0) {
+    lines.push(
+      `Note: ${plural(excludedCount, "transaction")} in another base currency ${excludedCount === 1 ? "was" : "were"} excluded from totals.`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+function formatRecentReport(transactions: ReportTransaction[]): string {
+  if (transactions.length === 0) {
+    return "No confirmed transactions yet.";
+  }
+  const lines = [
+    `Recent confirmed transactions (latest ${transactions.length}):`,
+  ];
+  transactions.forEach((tx, index) => {
+    const summary = transactionSummary(tx);
+    const source = formatTransactionSourceLabel(tx.source);
+    const trimmedNote = tx.note.trim();
+    const notePart = trimmedNote
+      ? ` — ${trimmedNote.length > 40 ? `${trimmedNote.slice(0, 37)}...` : trimmedNote}`
+      : "";
+    lines.push(`${index + 1}. ${summary} [${source}]${notePart}`);
+  });
+  return lines.join("\n");
+}
+
+function normalizeCategoryQuery(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\s+and\s+/g, " & ")
+    .replace(/\s+/g, " ");
+}
+
+type CategoryMatchResult =
+  | { status: "matched"; category: Category }
+  | { status: "ambiguous"; matches: Category[] }
+  | { status: "wrong_type"; category: Category; expectedType: TransactionType }
+  | { status: "not_found" };
+
+function matchCategoriesInPool(
+  normalized: string,
+  pool: readonly Category[],
+): Category[] | null {
+  const aliasedId = CATEGORY_INPUT_ALIASES[normalized];
+  const exact = pool.filter(
+    (c) =>
+      c.id.toLowerCase() === normalized ||
+      c.label.toLowerCase() === normalized ||
+      (aliasedId ? c.id === aliasedId : false),
+  );
+  if (exact.length > 0) return exact;
+
+  const prefix = pool.filter(
+    (c) =>
+      c.id.toLowerCase().startsWith(normalized) ||
+      c.label.toLowerCase().startsWith(normalized),
+  );
+  if (prefix.length > 0) return prefix;
+
+  const substring = pool.filter(
+    (c) =>
+      c.id.toLowerCase().includes(normalized) ||
+      c.label.toLowerCase().includes(normalized),
+  );
+  if (substring.length > 0) return substring;
+
+  return null;
+}
+
+function resolveCategoryForDraft(
+  rawQuery: string,
+  draftType: unknown,
+): CategoryMatchResult {
+  const normalized = normalizeCategoryQuery(rawQuery);
+  if (!normalized) return { status: "not_found" };
+
+  const typed =
+    draftType === "Expenditure" || draftType === "Revenue"
+      ? (draftType as TransactionType)
+      : null;
+  const pool =
+    typed === "Expenditure"
+      ? EXPENDITURE_CATEGORIES
+      : typed === "Revenue"
+        ? REVENUE_CATEGORIES
+        : [...EXPENDITURE_CATEGORIES, ...REVENUE_CATEGORIES];
+
+  const matches = matchCategoriesInPool(normalized, pool);
+  if (matches && matches.length === 1) {
+    return { status: "matched", category: matches[0] };
+  }
+  if (matches && matches.length > 1) {
+    return { status: "ambiguous", matches };
+  }
+
+  if (typed) {
+    const otherPool =
+      typed === "Expenditure" ? REVENUE_CATEGORIES : EXPENDITURE_CATEGORIES;
+    const otherMatches = matchCategoriesInPool(normalized, otherPool);
+    if (otherMatches && otherMatches.length === 1) {
+      return {
+        status: "wrong_type",
+        category: otherMatches[0],
+        expectedType: typed,
+      };
+    }
+  }
+
+  return { status: "not_found" };
+}
+
+async function handlePeriodSummary(
+  deps: HandlerDeps,
+  chatId: string,
+  userId: string,
+  period: "today" | "week" | "month",
+) {
+  const connection = await deps.store.findConnection(userId);
+  if (!connection) {
+    await deps.sendMessage(chatId, MESSAGES.notLinked);
+    return;
+  }
+  const now = deps.now?.() ?? new Date();
+  const { fromDate, toDate, label } = periodRange(period, now);
+  const transactions = await deps.store.listConfirmedTransactionsInRange(
+    connection,
+    fromDate,
+    toDate,
+  );
+  await deps.sendMessage(
+    chatId,
+    formatPeriodReport(label, connection.defaultCurrency, transactions),
+  );
+}
+
+async function handleCategoryCommand(
+  deps: HandlerDeps,
+  chatId: string,
+  userId: string,
+  argument: string,
+) {
+  const connection = await deps.store.findConnection(userId);
+  if (!connection) {
+    await deps.sendMessage(chatId, MESSAGES.notLinked);
+    return;
+  }
+  if (!argument) {
+    const expenseNames = EXPENDITURE_CATEGORIES.map((c) => c.label).join(", ");
+    const incomeNames = REVENUE_CATEGORIES.map((c) => c.label).join(", ");
+    await deps.sendMessage(
+      chatId,
+      `Send /category <name> to update your latest draft, for example: /category transport\n\nExpense: ${expenseNames}\nIncome: ${incomeNames}`,
+    );
+    return;
+  }
+
+  const [latest] = await deps.store.listOpenDrafts(connection, 1);
+  if (!latest) {
+    await deps.sendMessage(chatId, MESSAGES.categoryNoPendingDraft);
+    return;
+  }
+
+  const draftType = latest.extracted_fields.type?.value;
+  const resolution = resolveCategoryForDraft(argument, draftType);
+  if (resolution.status === "matched") {
+    const reviewed = applyDraftCorrections(latest, {
+      category_key: resolution.category.id,
+    });
+    const updated = await deps.store.updateDraftFields(connection, latest.id, {
+      extracted_fields: reviewed.extracted_fields,
+      lifecycle: reviewed.lifecycle,
+      missing_fields: reviewed.missing_fields,
+      overall_confidence: reviewed.overall_confidence,
+    });
+    if (!updated) {
+      await deps.sendMessage(chatId, MESSAGES.draftGone);
+      return;
+    }
+    await sendDraft(
+      deps,
+      chatId,
+      connection,
+      updated,
+      `Category set to ${resolution.category.label}.`,
+    );
+    return;
+  }
+
+  if (resolution.status === "ambiguous") {
+    await deps.sendMessage(
+      chatId,
+      `“${argument}” matches multiple categories: ${resolution.matches.map((c) => c.label).join(", ")}. Please be more specific.`,
+    );
+    return;
+  }
+
+  if (resolution.status === "wrong_type") {
+    const isExpenseDraft = resolution.expectedType === "Expenditure";
+    const allowed = (
+      isExpenseDraft ? EXPENDITURE_CATEGORIES : REVENUE_CATEGORIES
+    )
+      .map((c) => c.label)
+      .join(", ");
+    await deps.sendMessage(
+      chatId,
+      `“${resolution.category.label}” is ${isExpenseDraft ? "an income" : "an expense"} category, but your latest draft is ${isExpenseDraft ? "an expense" : "income"}. Try one of: ${allowed}.`,
+    );
+    return;
+  }
+
+  const allowedPool =
+    draftType === "Expenditure"
+      ? EXPENDITURE_CATEGORIES
+      : draftType === "Revenue"
+        ? REVENUE_CATEGORIES
+        : [...EXPENDITURE_CATEGORIES, ...REVENUE_CATEGORIES];
+  await deps.sendMessage(
+    chatId,
+    `I couldn’t find a category matching “${argument}”. Available: ${allowedPool.map((c) => c.label).join(", ")}.`,
+  );
+}
 
 function assistantReady(deps: HandlerDeps, connection: ActiveConnection) {
   return Boolean(deps.assistant?.enabled && connection.aiAssistEnabled);
@@ -467,6 +890,60 @@ async function route(
         await deps.sendMessage(
           chatId,
           `Linked. Base currency ${connection.defaultCurrency}. ${plural(waiting, "draft")} waiting for review. AI assistance: ${ai}.`,
+        );
+        return "processed";
+      }
+      case "today":
+        await handlePeriodSummary(deps, chatId, userId, "today");
+        return "processed";
+      case "week":
+        await handlePeriodSummary(deps, chatId, userId, "week");
+        return "processed";
+      case "month":
+        await handlePeriodSummary(deps, chatId, userId, "month");
+        return "processed";
+      case "recent": {
+        const connection = await deps.store.findConnection(userId);
+        if (!connection) {
+          await deps.sendMessage(chatId, MESSAGES.notLinked);
+          return "processed";
+        }
+        const recent = await deps.store.listRecentTransactions(
+          connection,
+          RECENT_LIST_LIMIT,
+        );
+        await deps.sendMessage(chatId, formatRecentReport(recent));
+        return "processed";
+      }
+      case "category":
+        await handleCategoryCommand(deps, chatId, userId, command.argument);
+        return "processed";
+      case "undo": {
+        const connection = await deps.store.findConnection(userId);
+        if (!connection) {
+          await deps.sendMessage(chatId, MESSAGES.notLinked);
+          return "processed";
+        }
+        const tx = await deps.store.findLastUndoableTransaction(connection);
+        if (!tx) {
+          await deps.sendMessage(chatId, MESSAGES.undoNone);
+          return "processed";
+        }
+        const trimmedNote = tx.note.trim();
+        const detail = trimmedNote
+          ? `${transactionSummary(tx)} · ${trimmedNote.length > 60 ? `${trimmedNote.slice(0, 57)}...` : trimmedNote}`
+          : transactionSummary(tx);
+        await deps.sendMessage(
+          chatId,
+          `Undo your last Telegram transaction?\n${detail}\nThis will remove it from your ledger.`,
+          {
+            buttons: [
+              [
+                { data: `u:${tx.id}`, text: "✅ Confirm undo" },
+                { data: `c:${tx.id}`, text: "Cancel" },
+              ],
+            ],
+          },
         );
         return "processed";
       }
@@ -770,6 +1247,29 @@ async function handleCallback(
   const connection = await deps.store.findConnection(userId);
   if (!connection) {
     await deps.answerCallback(query.id, MESSAGES.notLinkedToast);
+    return "processed";
+  }
+
+  if (action.action === "undo_cancel") {
+    await settle(MESSAGES.undoCancelled, "Cancelled");
+    return "processed";
+  }
+
+  if (action.action === "undo_confirm") {
+    const outcome = await deps.store.undoTransaction(
+      userId,
+      action.transactionId,
+    );
+    if (outcome === "undone") await settle(MESSAGES.undoDone, "Undone");
+    else if (outcome === "already_undone") {
+      await settle(MESSAGES.undoAlreadyDone, "Already undone");
+    } else if (outcome === "not_eligible") {
+      await settle(MESSAGES.undoNotEligible, "Can’t undo");
+    } else if (outcome === "not_found") {
+      await settle(MESSAGES.undoGone);
+    } else {
+      await deps.answerCallback(query.id, MESSAGES.notLinkedToast);
+    }
     return "processed";
   }
 

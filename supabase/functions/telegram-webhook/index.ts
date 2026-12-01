@@ -15,7 +15,9 @@ import {
   type LinkOutcome,
   type ReceiptImage,
   type ReceiptPort,
+  type ReportTransaction,
   type TelegramUpdate,
+  type UndoOutcome,
 } from "./handler.ts";
 import {
   MAX_RECEIPT_BYTES,
@@ -30,6 +32,9 @@ const REVIEWABLE_LIFECYCLES = ["draft", "pending_confirmation", "needs_review"];
 const RECEIPT_BUCKET = "transaction-receipts";
 const DRAFT_COLUMNS =
   "id, owner_user_id, workspace_id, lifecycle, extracted_fields, missing_fields, original_text, expires_at";
+const TRANSACTION_COLUMNS =
+  "id, type, amount, base_amount, currency_code, base_currency_code, category_id, note, transaction_date, source, created_at";
+const REPORT_PAGE_SIZE = 500;
 
 function intFromEnv(name: string, fallback: number) {
   const parsed = Number.parseInt(Deno.env.get(name) ?? "", 10);
@@ -420,6 +425,89 @@ function createStore(
         .gt("expires_at", new Date().toISOString());
       if (error) throw error;
       return count ?? 0;
+    },
+
+    async listConfirmedTransactionsInRange(connection, fromDate, toDate) {
+      const rows: ReportTransaction[] = [];
+      for (let offset = 0; ; offset += REPORT_PAGE_SIZE) {
+        const { data, error } = await admin
+          .from("transactions")
+          .select(TRANSACTION_COLUMNS)
+          .eq("user_id", connection.ownerUserId)
+          .eq("workspace_id", connection.workspaceId)
+          .eq("lifecycle", "confirmed")
+          .is("deleted_at", null)
+          .gte("transaction_date", fromDate)
+          .lte("transaction_date", toDate)
+          .order("transaction_date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .range(offset, offset + REPORT_PAGE_SIZE - 1);
+        if (error) throw error;
+        const page = (data ?? []) as ReportTransaction[];
+        rows.push(...page);
+        if (page.length < REPORT_PAGE_SIZE) break;
+      }
+      return rows;
+    },
+
+    async listRecentTransactions(connection, limit) {
+      const { data, error } = await admin
+        .from("transactions")
+        .select(TRANSACTION_COLUMNS)
+        .eq("user_id", connection.ownerUserId)
+        .eq("workspace_id", connection.workspaceId)
+        .eq("lifecycle", "confirmed")
+        .is("deleted_at", null)
+        .order("transaction_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return (data ?? []) as ReportTransaction[];
+    },
+
+    async findLastUndoableTransaction(connection) {
+      const { data, error } = await admin
+        .from("transactions")
+        .select(TRANSACTION_COLUMNS)
+        .eq("user_id", connection.ownerUserId)
+        .eq("workspace_id", connection.workspaceId)
+        .eq("source", PROVIDER)
+        .eq("lifecycle", "confirmed")
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw error;
+      return (data as ReportTransaction | null) ?? null;
+    },
+
+    async undoTransaction(providerUserId, transactionId) {
+      const { data, error } = await admin.rpc(
+        "telegram_undo_last_transaction",
+        {
+          p_provider_user_id: providerUserId,
+          p_transaction_id: transactionId,
+        },
+      );
+      if (error) throw error;
+      const row = (data as { outcome: UndoOutcome }[])[0];
+      return row.outcome;
+    },
+
+    async updateDraftFields(connection, draftId, update) {
+      const { data, error } = await admin
+        .from("transaction_drafts")
+        .update(update)
+        .eq("id", draftId)
+        .eq("owner_user_id", connection.ownerUserId)
+        .eq("workspace_id", connection.workspaceId)
+        .neq("lifecycle", "confirmed")
+        .gt("expires_at", new Date().toISOString())
+        .select(DRAFT_COLUMNS)
+        .maybeSingle();
+      if (error) throw error;
+      return (data as ChatDraft | null) ?? null;
     },
   };
 }
