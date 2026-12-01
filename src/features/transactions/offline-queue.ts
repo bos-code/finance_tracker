@@ -1,5 +1,6 @@
 import type {
   BackendErrorCode,
+  ReceiptMimeType,
   SyncState,
   TransactionInsert,
   TransactionRecord,
@@ -7,6 +8,15 @@ import type {
   TransactionType,
   TransactionUpdate,
 } from "@/contracts/backend";
+
+export type StagedReceiptAttachment = {
+  fileName: string;
+  localUri: string;
+  mimeType: ReceiptMimeType;
+  pageCount?: number | null;
+  sha256: string;
+  sizeBytes: number;
+};
 
 export type PendingOperationStatus = Extract<
   SyncState,
@@ -46,6 +56,7 @@ export type PendingCreate = PendingOperationBase & {
   opType: "create";
   payload: {
     data: TransactionInsert;
+    pendingAttachment?: StagedReceiptAttachment;
     source: TransactionSource;
     tempId: string;
   };
@@ -207,6 +218,47 @@ function normalizeStatus(value: unknown): PendingOperationStatus {
   return "queued";
 }
 
+function normalizeStagedAttachment(
+  value: unknown,
+): StagedReceiptAttachment | undefined {
+  const row = objectValue(value);
+  if (
+    !row ||
+    typeof row.localUri !== "string" ||
+    !row.localUri.trim() ||
+    typeof row.fileName !== "string" ||
+    !row.fileName.trim() ||
+    typeof row.mimeType !== "string" ||
+    typeof row.sizeBytes !== "number" ||
+    !Number.isFinite(row.sizeBytes) ||
+    row.sizeBytes <= 0 ||
+    typeof row.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/i.test(row.sha256)
+  ) {
+    return undefined;
+  }
+  if (
+    row.mimeType !== "application/pdf" &&
+    row.mimeType !== "image/jpeg" &&
+    row.mimeType !== "image/png" &&
+    row.mimeType !== "image/webp"
+  ) {
+    return undefined;
+  }
+  const pageCount =
+    typeof row.pageCount === "number" && Number.isInteger(row.pageCount)
+      ? row.pageCount
+      : null;
+  return {
+    fileName: row.fileName,
+    localUri: row.localUri,
+    mimeType: row.mimeType,
+    pageCount,
+    sha256: row.sha256.toLowerCase(),
+    sizeBytes: row.sizeBytes,
+  };
+}
+
 function normalizeLastError(value: unknown): PendingOperationError | null {
   const row = objectValue(value);
   if (
@@ -330,6 +382,10 @@ export function migratePendingOpRecord(
         ? createData.base_currency_code
         : currencyCode;
 
+    const pendingAttachment = normalizeStagedAttachment(
+      payload.pendingAttachment,
+    );
+
     return {
       ...base,
       opType: "create",
@@ -356,6 +412,7 @@ export function migratePendingOpRecord(
               ? createData.workspace_id
               : "",
         },
+        ...(pendingAttachment ? { pendingAttachment } : {}),
         source: normalizeSource(payload.source),
         tempId: typeof payload.tempId === "string" ? payload.tempId : row.id,
       },

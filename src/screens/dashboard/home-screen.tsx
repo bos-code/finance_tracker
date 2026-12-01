@@ -1,19 +1,17 @@
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
+import { AccountManagerSheet } from "@/components/finance/account-manager-sheet";
+import { TransactionDetailSheet } from "@/components/finance/transaction-detail-sheet";
 import { CategoryEditor } from "@/components/ui/category-editor";
 import { CustomCalendar } from "@/components/ui/custom-calendar";
 import { SaveFeedback } from "@/components/ui/save-feedback";
 import { Screen } from "@/components/ui/screen";
 import { UnifiedNumpad } from "@/components/ui/unified-numpad";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import {
-  ALL_CATEGORIES,
-  EXPENDITURE_CATEGORIES,
-  REVENUE_CATEGORIES,
-  type Category,
-} from "@/constants/categories";
+import { resolveCategory } from "@/constants/categories";
 import { formatTransactionSourceLabel } from "@/contracts/backend";
 import { useOffline } from "@/context/offline-context";
 import { formatReceiptSize } from "@/features/attachments/file-validation";
+import type { StagedReceiptAttachment } from "@/features/transactions/offline-queue";
 import { useAuth } from "@/hooks/use-auth";
 import { useUploadTransactionAttachment } from "@/hooks/use-attachments";
 import { useWorkspace } from "@/hooks/use-workspace";
@@ -23,19 +21,26 @@ import {
 } from "@/hooks/use-transactions";
 import { ROUTES } from "@/navigation/route-names";
 import {
+  cleanupStagedReceipt,
   pickReceiptFile,
+  stageReceiptForOfflineUpload,
   type PreparedReceiptFile,
 } from "@/services/attachments/receipt-file-service";
 import type { ReceiptUploadProgress } from "@/services/supabase/attachment-service";
 import {
   calcMonthSummary,
-  transactionsForBaseCurrency,
+  partitionTransactionsForReporting,
+  type Transaction,
 } from "@/services/supabase/transaction-service";
 import { useAppStore } from "@/store/use-app-store";
 import { withAlpha } from "@/theme/colors";
 import { toLocalDateString } from "@/utils/date";
-import { displayCurrencyForCode, formatMoney } from "@/utils/money";
-import { parseAmountInput } from "@/utils/validators";
+import {
+  displayCurrencyForCode,
+  formatMoney,
+  multiplyByExchangeRate,
+} from "@/utils/money";
+import { parseAmountInput, validateExchangeRate } from "@/utils/validators";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
@@ -153,10 +158,14 @@ export function HomeScreen() {
   const composerSectionYRef = useRef(0);
   const currency = useAppStore((state) => state.currency);
   const {
+    accounts,
     activeAccount,
+    categoriesById,
+    categoriesForType,
     errorCode: workspaceError,
     isLoading: workspaceLoading,
     refresh: refreshWorkspace,
+    saveWorkspaceCategories,
     workspace,
   } = useWorkspace();
   const {
@@ -182,21 +191,29 @@ export function HomeScreen() {
   const receiptUpload = useUploadTransactionAttachment();
 
   const [type, setType] = useState<TransactionType>("Expenditure");
-  const [expCategories, setExpCategories] = useState<Category[]>(
-    EXPENDITURE_CATEGORIES,
+  const activeCategories = useMemo(
+    () => categoriesForType(type),
+    [categoriesForType, type],
   );
-  const [revCategories, setRevCategories] = useState<Category[]>(
-    REVENUE_CATEGORIES,
+  const editableCategories = useMemo(
+    () => categoriesForType(type, { includeArchived: true }),
+    [categoriesForType, type],
   );
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
-  const [categoryId, setCategoryId] = useState(expCategories[0]?.id ?? "");
+  const [exchangeRateInput, setExchangeRateInput] = useState("");
+  const [categoryId, setCategoryId] = useState(
+    () => activeCategories[0]?.id ?? "uncategorized",
+  );
   const [date, setDate] = useState(new Date());
   const [pendingReceipt, setPendingReceipt] =
     useState<PreparedReceiptFile | null>(null);
   const [receiptProgress, setReceiptProgress] =
     useState<ReceiptUploadProgress | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<DrawerType>("none");
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [selectedTransaction, setSelectedTransaction] =
+    useState<Transaction | null>(null);
   const [feedback, setFeedback] = useState<{
     visible: boolean;
     type: "success" | "error";
@@ -204,20 +221,25 @@ export function HomeScreen() {
     message: string;
   }>({ visible: false, type: "success", message: "" });
 
-  const activeCategories =
-    type === "Expenditure" ? expCategories : revCategories;
-  const setActiveCategories =
-    type === "Expenditure" ? setExpCategories : setRevCategories;
-  const selectedCategory = activeCategories.find(
-    (category) => category.id === categoryId,
+  const baseCurrencyCode = workspace?.default_currency ?? currency.code;
+  const entryCurrencyCode = activeAccount?.currency_code ?? baseCurrencyCode;
+  const entryCurrency = useMemo(
+    () => displayCurrencyForCode(entryCurrencyCode),
+    [entryCurrencyCode],
   );
-  const baseTransactions = useMemo(
-    () => transactionsForBaseCurrency(transactions, currency.code),
+  const needsManualExchangeRate = entryCurrencyCode !== baseCurrencyCode;
+
+  const selectedCategory =
+    activeCategories.find((category) => category.id === categoryId) ??
+    activeCategories[0];
+  const resolvedCategoryId = selectedCategory?.id ?? categoryId;
+  const reporting = useMemo(
+    () => partitionTransactionsForReporting(transactions, currency.code),
     [currency.code, transactions],
   );
   const summary = useMemo(
-    () => calcMonthSummary(baseTransactions),
-    [baseTransactions],
+    () => calcMonthSummary(reporting.confirmed),
+    [reporting.confirmed],
   );
   const recentTransactions = useMemo(
     () =>
@@ -252,9 +274,8 @@ export function HomeScreen() {
 
   const switchType = (nextType: TransactionType) => {
     setType(nextType);
-    const categories =
-      nextType === "Expenditure" ? expCategories : revCategories;
-    setCategoryId(categories[0]?.id ?? "");
+    const categories = categoriesForType(nextType);
+    setCategoryId(categories[0]?.id ?? "uncategorized");
     void Haptics.selectionAsync();
   };
 
@@ -276,16 +297,6 @@ export function HomeScreen() {
   }, []);
 
   const chooseReceipt = async () => {
-    if (!isOnline) {
-      setFeedback({
-        visible: true,
-        type: "error",
-        title: "Receipt needs a connection",
-        message:
-          "You can still save the transaction offline, then attach its receipt from Ledger after sync.",
-      });
-      return;
-    }
     try {
       const file = await pickReceiptFile();
       if (file) setPendingReceipt(file);
@@ -338,7 +349,7 @@ export function HomeScreen() {
     }
     const rawAmount = parsedAmount.value;
 
-    if (!categoryId || !selectedCategory) {
+    if (!resolvedCategoryId || !selectedCategory) {
       setFeedback({
         visible: true,
         type: "error",
@@ -348,20 +359,46 @@ export function HomeScreen() {
       return;
     }
 
+    const rateValidation = validateExchangeRate({
+      baseCurrencyCode: workspace.default_currency,
+      currencyCode: activeAccount.currency_code,
+      exchangeRate: exchangeRateInput,
+    });
+    if (!rateValidation.ok) {
+      setFeedback({
+        visible: true,
+        type: "error",
+        title: "Check exchange rate",
+        message: rateValidation.message,
+      });
+      return;
+    }
+
+    let stagedAttachment: StagedReceiptAttachment | undefined;
     try {
       closeDrawer();
+      if (pendingReceipt) {
+        stagedAttachment = await stageReceiptForOfflineUpload(
+          `tx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          pendingReceipt,
+        );
+      }
+
       const savedTransaction = await createTx({
-        user_id: user.uid,
-        workspace_id: workspace.id,
-        account_id: activeAccount.id,
-        type,
-        amount: rawAmount,
-        note: note.trim(),
-        category_id: categoryId,
-        transaction_date: toLocalDateString(date),
-        currency_code: activeAccount.currency_code,
-        base_currency_code: workspace.default_currency,
-        exchange_rate: 1,
+        data: {
+          user_id: user.uid,
+          workspace_id: workspace.id,
+          account_id: activeAccount.id,
+          type,
+          amount: rawAmount,
+          note: note.trim(),
+          category_id: resolvedCategoryId,
+          transaction_date: toLocalDateString(date),
+          currency_code: activeAccount.currency_code,
+          base_currency_code: workspace.default_currency,
+          exchange_rate: rateValidation.value,
+        },
+        pendingAttachment: stagedAttachment,
       });
       await refreshPendingCount();
 
@@ -376,14 +413,20 @@ export function HomeScreen() {
             transaction: savedTransaction,
             workspaceId: workspace.id,
           });
+          if (stagedAttachment) {
+            cleanupStagedReceipt(stagedAttachment.localUri);
+          }
           receiptMessage = " Its receipt is stored in the private vault.";
         } catch {
+          if (stagedAttachment) {
+            cleanupStagedReceipt(stagedAttachment.localUri);
+          }
           receiptMessage =
             " The entry is safe, but the receipt upload needs review in Ledger.";
         }
       } else if (pendingReceipt) {
         receiptMessage =
-          " Attach the receipt from Ledger after this local entry finishes syncing.";
+          " Its receipt is staged on this device and will upload automatically once synced.";
       }
       setFeedback({
         visible: true,
@@ -396,10 +439,14 @@ export function HomeScreen() {
       });
       setAmount("");
       setNote("");
+      setExchangeRateInput("");
       setDate(new Date());
       setPendingReceipt(null);
       setReceiptProgress(null);
     } catch (error) {
+      if (stagedAttachment) {
+        cleanupStagedReceipt(stagedAttachment.localUri);
+      }
       setFeedback({
         visible: true,
         type: "error",
@@ -424,6 +471,24 @@ export function HomeScreen() {
         : workspaceError === "AUTHENTICATION_REQUIRED"
           ? "Sign in required to load your workspace. Tap to retry."
           : "Could not load your workspace. Tap to retry.";
+
+  const parsedAmountPreview = parseAmountInput(amount);
+  const parsedRatePreview = needsManualExchangeRate
+    ? validateExchangeRate({
+        baseCurrencyCode,
+        currencyCode: entryCurrencyCode,
+        exchangeRate: exchangeRateInput,
+      })
+    : null;
+  const convertedPreview =
+    needsManualExchangeRate &&
+    parsedAmountPreview.ok &&
+    parsedRatePreview?.ok
+      ? multiplyByExchangeRate(
+          parsedAmountPreview.value,
+          parsedRatePreview.value,
+        )
+      : null;
 
   const syncActionable = conflictCount > 0 || failedCount > 0;
   const syncIconColor =
@@ -503,16 +568,16 @@ export function HomeScreen() {
           <View style={styles.hero}>
             <View style={styles.heroRail} />
             <View style={styles.heroTopline}>
-              <Text style={styles.heroLabel}>NET POSITION / {monthLabel}</Text>
+              <Text style={styles.heroLabel}>Net movement / {monthLabel}</Text>
               <Text style={styles.heroCode}>{currency.code}</Text>
             </View>
             <Text
               accessibilityLabel={
                 workspaceUnavailable
                   ? workspaceLoading
-                    ? "Loading net position"
-                    : "Net position unavailable"
-                  : `Net position ${formatMoney(summary.remaining, currency)}`
+                    ? "Loading net movement"
+                    : "Net movement unavailable"
+                  : `Net movement ${formatMoney(summary.remaining, currency)}`
               }
               adjustsFontSizeToFit={!isHighOsScale}
               minimumFontScale={0.55}
@@ -523,7 +588,7 @@ export function HomeScreen() {
                 : formatMoney(summary.remaining, currency)}
             </Text>
             <Text style={styles.balanceCaption}>
-              Income minus outflow for {currency.code}-base entries this month
+              Income minus outflow for confirmed {currency.code}-base entries this month
             </Text>
 
             <View style={styles.metricsList}>
@@ -548,6 +613,29 @@ export function HomeScreen() {
                 tone="expense"
               />
             </View>
+
+            {reporting.excludedCurrencyCount > 0 ||
+            reporting.unsyncedLocalCount > 0 ? (
+              <View accessibilityRole="alert" style={styles.reportingNotice}>
+                <MaterialCommunityIcons
+                  color={palette.warning}
+                  name="alert-circle-outline"
+                  size={15}
+                />
+                <Text style={styles.reportingNoticeText}>
+                  {[
+                    reporting.excludedCurrencyCount > 0
+                      ? `${reporting.excludedCurrencyCount} ${reporting.excludedCurrencyCount === 1 ? "entry" : "entries"} in ${reporting.excludedCurrencies.join(", ")} excluded from ${currency.code} net movement.`
+                      : null,
+                    reporting.unsyncedLocalCount > 0
+                      ? `${reporting.unsyncedLocalCount} unsynced local ${reporting.unsyncedLocalCount === 1 ? "entry" : "entries"} excluded until synced.`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </Text>
+              </View>
+            ) : null}
           </View>
 
           <Pressable
@@ -656,7 +744,10 @@ export function HomeScreen() {
               </View>
             ) : (
               recentTransactions.map((transaction, index) => {
-                const category = ALL_CATEGORIES[transaction.category_id];
+                const category = resolveCategory(
+                  transaction.category_id,
+                  categoriesById,
+                );
                 const isIncome = transaction.type === "Revenue";
                 const transactionCurrency = displayCurrencyForCode(
                   transaction.currency_code,
@@ -682,11 +773,11 @@ export function HomeScreen() {
 
                 return (
                   <Pressable
-                    accessibilityHint="Opens the ledger"
-                    accessibilityLabel={`${transaction.note || category?.label || "Transaction"}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}`}
+                    accessibilityHint="Opens transaction details"
+                    accessibilityLabel={`${transaction.note || category.label}, ${sourceLabel}, ${formatMoney(transaction.amount, transactionCurrency)}`}
                     accessibilityRole="button"
                     key={transaction.id}
-                    onPress={viewTransactions}
+                    onPress={() => setSelectedTransaction(transaction)}
                     style={({ pressed }) => [
                       styles.ledgerRow,
                       isLargeFontScale ? styles.ledgerRowStacked : null,
@@ -708,18 +799,25 @@ export function HomeScreen() {
                     <View style={styles.transactionIcon}>
                       <MaterialCommunityIcons
                         color={palette.textMuted}
-                        name={(category?.icon ?? "circle-outline") as never}
+                        name={(category.icon || "circle-outline") as never}
                         size={19}
                       />
                     </View>
                     <View style={styles.transactionCopy}>
                       <Text numberOfLines={2} style={styles.transactionName}>
-                        {transaction.note || category?.label || "Unlabelled entry"}
+                        {transaction.note || category.label}
                       </Text>
-                      <Text style={styles.transactionMeta}>
-                        {category?.label ?? "Other"} · {sourceLabel} · {dateLabel}
-                        {syncLabel ? ` · ${syncLabel}` : ""}
-                      </Text>
+                      <View style={styles.transactionMetaRow}>
+                        <View style={styles.sourcePill}>
+                          <Text style={styles.sourcePillText}>
+                            {sourceLabel}
+                          </Text>
+                        </View>
+                        <Text style={styles.transactionMeta}>
+                          {category.label} · {dateLabel}
+                          {syncLabel ? ` · ${syncLabel}` : ""}
+                        </Text>
+                      </View>
                       {isLargeFontScale ? (
                         <Text
                           style={[
@@ -793,7 +891,7 @@ export function HomeScreen() {
                   activeDrawer === "amount" ? styles.amountFieldActive : null,
                   { opacity: pressed ? 0.72 : 1 },
                 ]}>
-                <Text style={styles.amountCurrency}>{currency.symbol}</Text>
+                <Text style={styles.amountCurrency}>{entryCurrency.symbol}</Text>
                 <Text
                   adjustsFontSizeToFit={!isHighOsScale}
                   minimumFontScale={0.55}
@@ -816,6 +914,41 @@ export function HomeScreen() {
               </Pressable>
 
               <View style={styles.detailsLedger}>
+                <Pressable
+                  accessibilityHint="Switch or manage accounts"
+                  accessibilityRole="button"
+                  onPress={() => setAccountSheetOpen(true)}
+                  style={({ pressed }) => [
+                    styles.detailRow,
+                    { opacity: pressed ? 0.64 : 1 },
+                  ]}>
+                  {isLargeFontScale ? (
+                    <View style={styles.detailStackedCopy}>
+                      <Text style={styles.detailLabel}>ACCOUNT</Text>
+                      <Text style={[styles.detailValue, styles.detailValueStacked]}>
+                        {activeAccount
+                          ? `${activeAccount.name} (${activeAccount.currency_code})`
+                          : "Preparing…"}
+                        {accounts.length > 1 ? ` · ${accounts.length} active` : ""}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.detailLabel}>ACCOUNT</Text>
+                      <Text numberOfLines={1} style={styles.detailValue}>
+                        {activeAccount
+                          ? `${activeAccount.name} · ${activeAccount.currency_code}`
+                          : "Preparing…"}
+                      </Text>
+                    </>
+                  )}
+                  <MaterialCommunityIcons
+                    color={palette.textQuiet}
+                    name="chevron-right"
+                    size={18}
+                  />
+                </Pressable>
+
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => openDrawer("date")}
@@ -885,16 +1018,12 @@ export function HomeScreen() {
                 </Pressable>
 
                 <Pressable
-                  accessibilityHint={
-                    isOnline
-                      ? "Selects an optional private receipt"
-                      : "Receipt attachment is unavailable offline"
-                  }
+                  accessibilityHint="Selects an optional private receipt"
                   accessibilityRole="button"
                   onPress={() => void chooseReceipt()}
                   style={({ pressed }) => [
                     styles.detailRow,
-                    styles.detailRowLast,
+                    !needsManualExchangeRate ? styles.detailRowLast : null,
                     { opacity: pressed ? 0.64 : 1 },
                   ]}>
                   {isLargeFontScale ? (
@@ -904,7 +1033,9 @@ export function HomeScreen() {
                         numberOfLines={2}
                         style={[styles.detailValue, styles.detailValueStacked]}>
                         {pendingReceipt?.originalFilename ??
-                          (isOnline ? "Optional / private" : "Unavailable offline")}
+                          (isOnline
+                            ? "Optional / private"
+                            : "Optional / stages offline")}
                       </Text>
                     </View>
                   ) : (
@@ -912,7 +1043,9 @@ export function HomeScreen() {
                       <Text style={styles.detailLabel}>RECEIPT</Text>
                       <Text numberOfLines={1} style={styles.detailValue}>
                         {pendingReceipt?.originalFilename ??
-                          (isOnline ? "Optional / private" : "Unavailable offline")}
+                          (isOnline
+                            ? "Optional / private"
+                            : "Stages offline until sync")}
                       </Text>
                     </>
                   )}
@@ -922,6 +1055,29 @@ export function HomeScreen() {
                     size={18}
                   />
                 </Pressable>
+
+                {needsManualExchangeRate ? (
+                  <View style={[styles.detailRow, styles.detailRowLast]}>
+                    <View style={styles.rateCopy}>
+                      <Text style={styles.detailLabel}>FX RATE</Text>
+                      <Text style={styles.rateHint}>
+                        {convertedPreview != null
+                          ? `≈ ${formatMoney(convertedPreview, displayCurrencyForCode(baseCurrencyCode))}`
+                          : `1 ${entryCurrencyCode} in ${baseCurrencyCode}`}
+                      </Text>
+                    </View>
+                    <TextInput
+                      accessibilityLabel={`Exchange rate from ${entryCurrencyCode} to ${baseCurrencyCode}`}
+                      keyboardType="decimal-pad"
+                      onChangeText={setExchangeRateInput}
+                      placeholder="Required"
+                      placeholderTextColor={palette.textQuiet}
+                      selectionColor={palette.text}
+                      style={styles.rateInput}
+                      value={exchangeRateInput}
+                    />
+                  </View>
+                ) : null}
               </View>
 
               {pendingReceipt ? (
@@ -967,7 +1123,7 @@ export function HomeScreen() {
                 horizontal
                 showsHorizontalScrollIndicator={false}>
                 {activeCategories.map((category) => {
-                  const selected = category.id === categoryId;
+                  const selected = category.id === resolvedCategoryId;
                   return (
                     <Pressable
                       accessibilityRole="button"
@@ -1213,17 +1369,28 @@ export function HomeScreen() {
       />
 
       <CategoryEditor
-        categories={activeCategories}
+        categories={editableCategories}
         onClose={closeDrawer}
-        onSave={(updated) => {
-          setActiveCategories(updated);
+        onSave={async (updated) => {
+          await saveWorkspaceCategories(type, updated);
           setCategoryId((current) =>
-            updated.some((category) => category.id === current)
+            updated.some((category) => !category.isArchived && category.id === current)
               ? current
-              : (updated[0]?.id ?? ""),
+              : (updated.find((category) => !category.isArchived)?.id ?? "uncategorized"),
           );
         }}
         visible={activeDrawer === "category"}
+      />
+
+      <AccountManagerSheet
+        onClose={() => setAccountSheetOpen(false)}
+        visible={accountSheetOpen}
+      />
+
+      <TransactionDetailSheet
+        onClose={() => setSelectedTransaction(null)}
+        transaction={selectedTransaction}
+        visible={selectedTransaction != null}
       />
     </Screen>
   );
@@ -1323,6 +1490,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontFamily: fonts.ledger,
     fontSize: fs(10),
     letterSpacing: 1.15,
+    textTransform: "uppercase",
   },
   heroCode: {
     color: palette.textQuiet,
@@ -1391,6 +1559,25 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   metricValueStacked: {
     textAlign: "left",
+  },
+  reportingNotice: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.warning, 0.08),
+    borderColor: withAlpha(palette.warning, 0.35),
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  reportingNoticeText: {
+    color: palette.textMuted,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 15),
   },
   primaryCta: {
     alignItems: "center",
@@ -1505,8 +1692,29 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(13),
     lineHeight: lh(13, 18),
   },
+  transactionMetaRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  sourcePill: {
+    borderColor: palette.lineStrong,
+    borderRadius: 6,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  sourcePillText: {
+    color: palette.textMuted,
+    fontFamily: fonts.ledger,
+    fontSize: fs(7),
+    letterSpacing: 0.45,
+    textTransform: "uppercase",
+  },
   transactionMeta: {
     color: palette.textQuiet,
+    flexShrink: 1,
     fontFamily: fonts.ledger,
     fontSize: fs(8),
     fontVariant: ["tabular-nums"],
@@ -1661,6 +1869,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   detailValueStacked: {
     flex: 0,
     textAlign: "left",
+  },
+  rateCopy: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  rateHint: {
+    color: palette.textQuiet,
+    fontFamily: fonts.body,
+    fontSize: fs(10),
+    lineHeight: lh(10, 14),
+  },
+  rateInput: {
+    color: palette.text,
+    fontFamily: fonts.ledgerBold,
+    fontSize: fs(13),
+    fontVariant: ["tabular-nums"],
+    minHeight: 40,
+    minWidth: 108,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "right",
   },
   receiptSelection: {
     alignItems: "center",

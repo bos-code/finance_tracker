@@ -14,6 +14,8 @@ import type {
   TransactionInsert,
   TransactionRecord,
   TransactionSource,
+  TransactionType,
+  WorkspaceCategoryContract,
   WorkspaceContract,
   WorkspaceMemberContract,
 } from "@/contracts/backend";
@@ -74,6 +76,15 @@ type WorkspaceDatabaseInsert = Omit<
 
 type FinancialAccountDatabaseInsert = Omit<
   FinancialAccountContract,
+  "id" | "created_at" | "updated_at"
+> & {
+  id?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+type WorkspaceCategoryDatabaseInsert = Omit<
+  WorkspaceCategoryContract,
   "id" | "created_at" | "updated_at"
 > & {
   id?: string;
@@ -150,6 +161,12 @@ export type Database = {
         Row: FinancialAccountContract;
         Insert: FinancialAccountDatabaseInsert;
         Update: Partial<FinancialAccountDatabaseInsert>;
+        Relationships: [];
+      };
+      workspace_categories: {
+        Row: WorkspaceCategoryContract;
+        Insert: WorkspaceCategoryDatabaseInsert;
+        Update: Partial<WorkspaceCategoryDatabaseInsert>;
         Relationships: [];
       };
       currencies: {
@@ -267,6 +284,47 @@ export type Database = {
       set_personal_workspace_currency: {
         Args: { p_workspace_id: string; p_currency_code: string };
         Returns: WorkspaceContract[];
+      };
+      create_financial_account: {
+        Args: {
+          p_workspace_id: string;
+          p_name: string;
+          p_account_type?: FinancialAccountContract["account_type"];
+          p_currency_code?: string | null;
+          p_opening_balance?: number;
+          p_set_default?: boolean;
+        };
+        Returns: FinancialAccountContract[];
+      };
+      update_financial_account: {
+        Args: {
+          p_account_id: string;
+          p_name?: string | null;
+          p_account_type?: FinancialAccountContract["account_type"] | null;
+          p_opening_balance?: number | null;
+          p_set_default?: boolean | null;
+        };
+        Returns: FinancialAccountContract[];
+      };
+      archive_financial_account: {
+        Args: { p_account_id: string };
+        Returns: FinancialAccountContract[];
+      };
+      upsert_workspace_category: {
+        Args: {
+          p_workspace_id: string;
+          p_category_id: string;
+          p_type: TransactionType;
+          p_label: string;
+          p_icon_name?: string;
+          p_signal_color?: string;
+          p_is_archived?: boolean;
+        };
+        Returns: WorkspaceCategoryContract[];
+      };
+      restore_transaction: {
+        Args: { p_transaction_id: string; p_idempotency_key: string };
+        Returns: TransactionRecord[];
       };
       delete_transaction_attachment_record: {
         Args: { p_attachment_id: string };

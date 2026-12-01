@@ -27,6 +27,8 @@ import {
 const CACHE_VERSION = "v3";
 const QUEUE_VERSION = "v2";
 const CACHE_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/transactions`;
+const MONTH_FETCHED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/month-fetched`;
+const YEAR_FETCHED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/year-fetched`;
 const QUEUE_PREFIX = `@finance-tracker/offline/${QUEUE_VERSION}/pending`;
 const LAST_SYNCED_PREFIX = `@finance-tracker/offline/${CACHE_VERSION}/last-synced`;
 const LEGACY_CACHE_PREFIX = "@finance-tracker/offline/v2/transactions";
@@ -43,6 +45,23 @@ function txCacheKey(
   month: number,
 ) {
   return `${CACHE_PREFIX}/${userId}/${workspaceId}/${year}/${month}`;
+}
+
+function monthFetchedKey(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month: number,
+) {
+  return `${MONTH_FETCHED_PREFIX}/${userId}/${workspaceId}/${year}/${month}`;
+}
+
+function yearFetchedKey(
+  userId: string,
+  workspaceId: string,
+  year: number,
+) {
+  return `${YEAR_FETCHED_PREFIX}/${userId}/${workspaceId}/${year}`;
 }
 
 function pendingOpsKey(userId: string) {
@@ -281,7 +300,70 @@ export async function setCachedTransactions(
       month,
       [...merged.values()],
     );
+    await AsyncStorage.setItem(
+      monthFetchedKey(userId, workspaceId, year, month),
+      "1",
+    );
   });
+}
+
+export async function hasMonthServerSnapshot(
+  userId: string,
+  workspaceId: string,
+  year: number,
+  month: number,
+): Promise<boolean> {
+  if (!userId || !workspaceId) return false;
+  try {
+    if (
+      (await AsyncStorage.getItem(
+        monthFetchedKey(userId, workspaceId, year, month),
+      )) === "1"
+    ) {
+      return true;
+    }
+    const cached = await getCachedTransactions(userId, workspaceId, year, month);
+    if (cached === null) return false;
+    return (
+      cached.length === 0 ||
+      cached.some((transaction) => transaction.sync_state === "synced")
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function markYearCached(
+  userId: string,
+  workspaceId: string,
+  year: number,
+): Promise<void> {
+  if (!userId || !workspaceId) return;
+  await AsyncStorage.setItem(yearFetchedKey(userId, workspaceId, year), "1");
+}
+
+export async function isYearCached(
+  userId: string,
+  workspaceId: string,
+  year: number,
+): Promise<boolean> {
+  if (!userId || !workspaceId) return false;
+  try {
+    if (
+      (await AsyncStorage.getItem(yearFetchedKey(userId, workspaceId, year))) ===
+      "1"
+    ) {
+      return true;
+    }
+    const months = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        hasMonthServerSnapshot(userId, workspaceId, year, index + 1),
+      ),
+    );
+    return months.every(Boolean);
+  } catch {
+    return false;
+  }
 }
 
 export async function getCachedTransactions(
@@ -343,6 +425,103 @@ export async function getCachedTransactionsByYear(
   } catch {
     return [];
   }
+}
+
+export async function getCachedTransactionsInRange(
+  userId: string,
+  workspaceId: string,
+  startDate: string,
+  endDate: string,
+): Promise<TransactionView[]> {
+  try {
+    await recoverAtomicWriteJournal(AsyncStorage, journalKeyForUser(userId));
+    const startParts = parseDateParts(startDate.slice(0, 10));
+    const endParts = parseDateParts(endDate.slice(0, 10));
+    if (!startParts || !endParts) return [];
+
+    const months: [number, number][] = [];
+    let year = startParts[0];
+    let month = startParts[1];
+    while (
+      year < endParts[0] ||
+      (year === endParts[0] && month <= endParts[1])
+    ) {
+      months.push([year, month]);
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+      if (months.length > 120) break;
+    }
+
+    const monthlyRows = await Promise.all(
+      months.map(([y, m]) => getCachedTransactions(userId, workspaceId, y, m)),
+    );
+
+    return dedupeTransactions(
+      monthlyRows.flatMap((rows) => rows ?? []),
+    ).filter(
+      (transaction) =>
+        transaction.lifecycle !== "deleted" &&
+        transaction.transaction_date >= startDate &&
+        transaction.transaction_date <= endDate,
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function restoreQueuedDeleteInStore(
+  userId: string,
+  transaction: TransactionView,
+): Promise<boolean> {
+  const parts = parseDateParts(transaction.transaction_date);
+  if (!parts || !transaction.workspace_id) return false;
+  const [year, month] = parts;
+  const queueKey = pendingOpsKey(userId);
+  const cacheKey = txCacheKey(userId, transaction.workspace_id, year, month);
+
+  return withOrderedLocks([queueKey, cacheKey], async () => {
+    await ensureLegacyMigrationUnlocked(userId);
+    const currentQueue = await readPendingOpsUnlocked(userId);
+    const matchingDelete = currentQueue.find(
+      (op) =>
+        op.opType === "delete" &&
+        op.payload.transactionId === transaction.id &&
+        op.status !== "syncing" &&
+        !op.dispatchedPayloadHash,
+    );
+    if (!matchingDelete) return false;
+
+    const nextQueue = currentQueue.filter((op) => op.id !== matchingDelete.id);
+    const currentCache = await readCachedMonthRaw(
+      userId,
+      transaction.workspace_id,
+      year,
+      month,
+    );
+    const restored: TransactionView = {
+      ...transaction,
+      deleted_at: null,
+      lifecycle: "confirmed",
+      sync_error_code: undefined,
+      sync_state: transaction.id.startsWith("local_") ? "queued" : "synced",
+    };
+    const nextCache = dedupeTransactions([
+      ...currentCache.filter((tx) => tx.id !== transaction.id),
+      restored,
+    ]);
+
+    await atomicQueueAndCacheWrite(AsyncStorage, {
+      journalKey: journalKeyForUser(userId),
+      writes: [
+        { key: queueKey, value: JSON.stringify(nextQueue) },
+        { key: cacheKey, value: JSON.stringify(nextCache) },
+      ],
+    });
+    return true;
+  });
 }
 
 export async function patchCachedMonth(

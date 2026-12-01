@@ -2,6 +2,7 @@ import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { DEFAULT_THEME_ID, THEMES } from "@/theme/themes";
 import { useAppearanceStore } from "@/store/use-appearance-store";
 import { AppLockSettingsPanel } from "@/components/auth/app-lock-settings-panel";
+import { AccountManagerSheet } from "@/components/finance/account-manager-sheet";
 import { ActionButton } from "@/components/finance/action-button";
 import { FinanceField } from "@/components/finance/finance-field";
 import { AppearancePanel } from "@/components/finance/appearance-panel";
@@ -10,6 +11,8 @@ import { PageHeading } from "@/components/finance/page-heading";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
 import { TelegramConnectionPanel } from "@/components/finance/telegram-connection-panel";
+import { UI_PREVIEW_ENABLED } from "@/config/runtime";
+import { changePasswordWithReauth } from "@/features/auth/recovery-links";
 import { useAppLock } from "@/context/app-lock-context";
 import { useOffline } from "@/context/offline-context";
 import { resolveSignOutPlan } from "@/features/auth/session-guard";
@@ -17,31 +20,37 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTelegramConnection } from "@/hooks/use-telegram-connection";
 import { useWorkspace } from "@/hooks/use-workspace";
 import { ROUTES } from "@/navigation/route-names";
+import { supabaseChangePasswordWithReauth } from "@/services/supabase/auth-service";
 import { CURRENCY_OPTIONS, useAppStore } from "@/store/use-app-store";
+import { withAlpha } from "@/theme/colors";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import type { ReactNode } from "react";
-import { useCallback, useState } from "react";
+import type { ComponentRef, ReactNode } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Alert,
+  Keyboard,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 type ProfileSheet =
+  | "accounts"
   | "name"
   | "currency"
   | "notifications"
   | "appearance"
   | "security"
+  | "password"
   | "connections"
   | "privacy"
   | "none";
@@ -241,6 +250,16 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
   const [activeSheet, setActiveSheet] = useState<ProfileSheet>("none");
   const [nameInput, setNameInput] = useState(user?.fullName ?? "");
   const [nameSaving, setNameSaving] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [currentPasswordVisible, setCurrentPasswordVisible] = useState(false);
+  const [newPasswordVisible, setNewPasswordVisible] = useState(false);
+  const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const newPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const confirmPasswordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const [notifications, setNotifications] =
     useState<NotificationPreferences>({
       confirmations: true,
@@ -261,13 +280,24 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       : "PIN only";
   const appVersion = Constants.expoConfig?.version ?? "1.0.0";
 
+  const resetPasswordForm = useCallback(() => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setCurrentPasswordVisible(false);
+    setNewPasswordVisible(false);
+    setConfirmPasswordVisible(false);
+    setPasswordError(null);
+  }, []);
+
   const openSheet = useCallback(
     (sheet: ProfileSheet) => {
       if (sheet === "name") setNameInput(user?.fullName ?? "");
+      if (sheet === "password") resetPasswordForm();
       setActiveSheet(sheet);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     },
-    [user?.fullName],
+    [resetPasswordForm, user?.fullName],
   );
 
   const closeSheet = useCallback(() => setActiveSheet("none"), []);
@@ -295,6 +325,51 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
       );
     } finally {
       setNameSaving(false);
+    }
+  };
+
+  const savePassword = async () => {
+    Keyboard.dismiss();
+    setPasswordError(null);
+
+    if (!user?.email) {
+      setPasswordError("No account email is available for verification.");
+      return;
+    }
+
+    try {
+      setPasswordSaving(true);
+      if (UI_PREVIEW_ENABLED) {
+        await changePasswordWithReauth({
+          confirmPassword,
+          currentPassword,
+          email: user.email,
+          newPassword,
+          updatePassword: async () => undefined,
+          verifyCurrentPassword: async () => undefined,
+        });
+      } else {
+        await supabaseChangePasswordWithReauth({
+          confirmPassword,
+          currentPassword,
+          email: user.email,
+          newPassword,
+        });
+      }
+      resetPasswordForm();
+      closeSheet();
+      Alert.alert(
+        "Password updated",
+        "Your account password has been changed.",
+      );
+    } catch (error) {
+      setPasswordError(
+        error instanceof Error
+          ? error.message
+          : "Could not update your password. Try again.",
+      );
+    } finally {
+      setPasswordSaving(false);
     }
   };
 
@@ -458,6 +533,14 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
 
         <SettingsSection label="Money and attention">
           <SettingRow
+            description="Switch the active account, set opening balances, or add new accounts."
+            icon="wallet-outline"
+            label="Accounts"
+            onPress={() => openSheet("accounts")}
+            signal={palette.signalCyan}
+            value={activeAccount?.name ?? "Cash"}
+          />
+          <SettingRow
             description="New entries use this base; travel never changes it automatically."
             icon="cash-multiple"
             label="Currency"
@@ -520,10 +603,10 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
             value="Review"
           />
           <SettingRow
-            description="Use the secure password recovery boundary."
+            description="Verify your current password to set a new one."
             icon="key-outline"
             label="Change password"
-            onPress={() => router.push(ROUTES.UPDATE_PASSWORD as never)}
+            onPress={() => openSheet("password")}
             signal={palette.textQuiet}
           />
         </SettingsSection>
@@ -704,6 +787,173 @@ export function ProfileScreen({ topSlot }: { topSlot?: ReactNode }) {
           onClose={closeSheet}
         />
       </FinanceSheet>
+
+      <FinanceSheet
+        description="Confirm your current password before replacing it."
+        onClose={() => {
+          if (passwordSaving) return;
+          resetPasswordForm();
+          closeSheet();
+        }}
+        title="Change password"
+        visible={activeSheet === "password"}>
+        <FinanceField
+          autoCapitalize="none"
+          autoCorrect={false}
+          label="Current password"
+          onChangeText={(value) => {
+            setCurrentPassword(value);
+            setPasswordError(null);
+          }}
+          onSubmitEditing={() => newPasswordRef.current?.focus()}
+          placeholder="Enter current password"
+          returnKeyType="next"
+          secureTextEntry={!currentPasswordVisible}
+          textContentType="password"
+          trailing={
+            <Pressable
+              accessibilityLabel={
+                currentPasswordVisible
+                  ? "Hide current password"
+                  : "Show current password"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() =>
+                setCurrentPasswordVisible((visible) => !visible)
+              }
+              style={({ pressed }) => [
+                styles.passwordToggle,
+                { opacity: pressed ? 0.5 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={palette.textMuted}
+                name={currentPasswordVisible ? "eye-off-outline" : "eye-outline"}
+                size={21}
+              />
+            </Pressable>
+          }
+          value={currentPassword}
+        />
+        <FinanceField
+          autoCapitalize="none"
+          autoCorrect={false}
+          inputRef={newPasswordRef}
+          label="New password"
+          onChangeText={(value) => {
+            setNewPassword(value);
+            setPasswordError(null);
+          }}
+          onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+          placeholder="At least 8 characters"
+          returnKeyType="next"
+          secureTextEntry={!newPasswordVisible}
+          textContentType="newPassword"
+          trailing={
+            <Pressable
+              accessibilityLabel={
+                newPasswordVisible ? "Hide new password" : "Show new password"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() => setNewPasswordVisible((visible) => !visible)}
+              style={({ pressed }) => [
+                styles.passwordToggle,
+                { opacity: pressed ? 0.5 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={palette.textMuted}
+                name={newPasswordVisible ? "eye-off-outline" : "eye-outline"}
+                size={21}
+              />
+            </Pressable>
+          }
+          value={newPassword}
+        />
+        <FinanceField
+          autoCapitalize="none"
+          autoCorrect={false}
+          inputRef={confirmPasswordRef}
+          label="Confirm new password"
+          onChangeText={(value) => {
+            setConfirmPassword(value);
+            setPasswordError(null);
+          }}
+          onSubmitEditing={() => void savePassword()}
+          placeholder="Repeat the new password"
+          returnKeyType="done"
+          secureTextEntry={!confirmPasswordVisible}
+          textContentType="newPassword"
+          trailing={
+            <Pressable
+              accessibilityLabel={
+                confirmPasswordVisible
+                  ? "Hide password confirmation"
+                  : "Show password confirmation"
+              }
+              accessibilityRole="button"
+              hitSlop={8}
+              onPress={() =>
+                setConfirmPasswordVisible((visible) => !visible)
+              }
+              style={({ pressed }) => [
+                styles.passwordToggle,
+                { opacity: pressed ? 0.5 : 1 },
+              ]}>
+              <MaterialCommunityIcons
+                color={palette.textMuted}
+                name={confirmPasswordVisible ? "eye-off-outline" : "eye-outline"}
+                size={21}
+              />
+            </Pressable>
+          }
+          value={confirmPassword}
+        />
+        {passwordError ? (
+          <View accessibilityRole="alert" style={styles.passwordErrorPanel}>
+            <View style={styles.passwordErrorSignal} />
+            <MaterialCommunityIcons
+              color={palette.expense}
+              name="alert-circle-outline"
+              size={17}
+            />
+            <Text style={styles.passwordErrorText}>{passwordError}</Text>
+          </View>
+        ) : null}
+        <ActionButton
+          label="Update password"
+          loading={passwordSaving}
+          onPress={() => void savePassword()}
+        />
+        <Pressable
+          accessibilityRole="button"
+          disabled={passwordSaving}
+          onPress={() => {
+            resetPasswordForm();
+            closeSheet();
+            router.push(
+              (user?.email
+                ? {
+                    params: { email: user.email },
+                    pathname: ROUTES.FORGOT_PASSWORD,
+                  }
+                : ROUTES.FORGOT_PASSWORD) as never,
+            );
+          }}
+          style={({ pressed }) => [
+            styles.forgotPasswordLink,
+            { opacity: passwordSaving ? 0.45 : pressed ? 0.56 : 1 },
+          ]}>
+          <Text style={styles.forgotPasswordText}>
+            Forgot your current password?
+          </Text>
+        </Pressable>
+      </FinanceSheet>
+
+      <AccountManagerSheet
+        onClose={closeSheet}
+        visible={activeSheet === "accounts"}
+      />
     </Screen>
   );
 }
@@ -962,5 +1212,49 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(7),
     maxWidth: "40%",
     textAlign: "right",
+  },
+  passwordToggle: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
+    minWidth: 48,
+  },
+  passwordErrorPanel: {
+    alignItems: "center",
+    backgroundColor: withAlpha(palette.expense, 0.05),
+    borderColor: withAlpha(palette.expense, 0.28),
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 10,
+    minHeight: 52,
+    padding: 13,
+    position: "relative",
+  },
+  passwordErrorSignal: {
+    backgroundColor: palette.expense,
+    bottom: 12,
+    left: 0,
+    position: "absolute",
+    top: 12,
+    width: 1,
+  },
+  passwordErrorText: {
+    color: palette.text,
+    flex: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(13),
+    lineHeight: lh(13, 19),
+  },
+  forgotPasswordLink: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 44,
+  },
+  forgotPasswordText: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(13),
+    textDecorationLine: "underline",
   },
 });

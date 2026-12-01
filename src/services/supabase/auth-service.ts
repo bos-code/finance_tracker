@@ -1,3 +1,4 @@
+import { changePasswordWithReauth } from "@/features/auth/recovery-links";
 import { supabaseClient } from "./supabase-client";
 
 export async function supabaseSignIn(email: string, password: string) {
@@ -87,4 +88,48 @@ export async function supabaseUpdatePassword(newPassword: string) {
     password: newPassword,
   });
   if (error) throw error;
+}
+
+export async function supabaseGetSession() {
+  const { data, error } = await supabaseClient.auth.getSession();
+  if (error) throw error;
+  return data.session;
+}
+
+export async function supabaseSetRecoverySession(tokens: {
+  access_token: string;
+  refresh_token: string;
+}) {
+  const { data, error } = await supabaseClient.auth.setSession(tokens);
+  if (error) throw error;
+  return data.session;
+}
+
+export async function supabaseExchangeRecoveryCode(code: string) {
+  const { data, error } = await supabaseClient.auth.exchangeCodeForSession(code);
+  if (error) throw error;
+  return data.session;
+}
+
+export async function supabaseChangePasswordWithReauth({
+  confirmPassword,
+  currentPassword,
+  email,
+  newPassword,
+}: {
+  confirmPassword?: string;
+  currentPassword: string;
+  email: string;
+  newPassword: string;
+}) {
+  return changePasswordWithReauth({
+    confirmPassword,
+    currentPassword,
+    email,
+    newPassword,
+    updatePassword: supabaseUpdatePassword,
+    verifyCurrentPassword: async (userEmail, password) => {
+      await supabaseSignIn(userEmail, password);
+    },
+  });
 }

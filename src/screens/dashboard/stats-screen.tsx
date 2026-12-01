@@ -7,13 +7,14 @@ import { SummaryRail } from "@/components/finance/summary-rail";
 import { Pressable } from "@/components/ui/pressable";
 import { Screen } from "@/components/ui/screen";
 import { SignalThreads } from "@/components/visuals/signal-threads";
-import { ALL_CATEGORIES } from "@/constants/categories";
+import { resolveCategory } from "@/constants/categories";
 import { useOffline } from "@/context/offline-context";
 import { useTransactions } from "@/hooks/use-transactions";
+import { useWorkspace } from "@/hooks/use-workspace";
 import {
   calcCategoryBreakdown,
   calcMonthSummary,
-  partitionTransactionsForBaseCurrency,
+  partitionTransactionsForReporting,
   type Transaction,
   type TransactionType,
 } from "@/services/supabase/transaction-service";
@@ -22,6 +23,8 @@ import { withAlpha } from "@/theme/colors";
 import {
   formatCompactMoney,
   formatMoney,
+  fromMinorUnits,
+  toMinorUnits,
   type DisplayCurrency,
 } from "@/utils/money";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -92,13 +95,13 @@ function buildTrend(
     for (const transaction of matching) {
       const transactionMonth = Number(transaction.transaction_date.slice(5, 7));
       if (transactionMonth >= 1 && transactionMonth <= 12) {
-        values[transactionMonth - 1] += transaction.amount;
+        values[transactionMonth - 1] += toMinorUnits(transaction.amount);
       }
     }
-    return values.map((value, index) => ({
+    return values.map((minorValue, index) => ({
       accessibilityLabel: `${monthNames[index]} ${year}`,
       label: monthNames[index],
-      value,
+      value: fromMinorUnits(minorValue),
     }));
   }
 
@@ -108,15 +111,15 @@ function buildTrend(
   for (const transaction of matching) {
     const day = Number(transaction.transaction_date.slice(8, 10));
     const bucket = Math.min(Math.floor((day - 1) / 7), bucketCount - 1);
-    if (bucket >= 0) values[bucket] += transaction.amount;
+    if (bucket >= 0) values[bucket] += toMinorUnits(transaction.amount);
   }
-  return values.map((value, index) => {
+  return values.map((minorValue, index) => {
     const startDay = index * 7 + 1;
     const endDay = Math.min(startDay + 6, daysInMonth);
     return {
       accessibilityLabel: `Days ${startDay} to ${endDay}`,
       label: `W${index + 1}`,
-      value,
+      value: fromMinorUnits(minorValue),
     };
   });
 }
@@ -229,6 +232,7 @@ export function StatsScreen() {
   const { fontScale: systemFontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isOnline } = useOffline();
+  const { categoriesById } = useWorkspace();
   const styles = useStyles(createStyles);
   const currency = useAppStore((state) => state.currency);
   const [periodMode, setPeriodMode] = useState<PeriodMode>("month");
@@ -262,19 +266,27 @@ export function StatsScreen() {
   const previousQuery = useTransactions(previousYear, previousMonth);
   const allTransactions = currentQuery.data ?? EMPTY_TRANSACTIONS;
   const allPreviousTransactions = previousQuery.data ?? EMPTY_TRANSACTIONS;
-  const { excludedCount, included: transactions } = useMemo(
-    () => partitionTransactionsForBaseCurrency(allTransactions, currency.code),
+  const {
+    confirmed: transactions,
+    excludedCurrencies,
+    excludedCurrencyCount: excludedCount,
+    unsyncedLocalCount,
+  } = useMemo(
+    () => partitionTransactionsForReporting(allTransactions, currency.code),
     [allTransactions, currency.code],
   );
-  const { excludedCount: previousExcludedCount, included: previousTransactions } =
-    useMemo(
-      () =>
-        partitionTransactionsForBaseCurrency(
-          allPreviousTransactions,
-          currency.code,
-        ),
-      [allPreviousTransactions, currency.code],
-    );
+  const {
+    confirmed: previousTransactions,
+    excludedCurrencies: previousExcludedCurrencies,
+    excludedCurrencyCount: previousExcludedCount,
+  } = useMemo(
+    () =>
+      partitionTransactionsForReporting(
+        allPreviousTransactions,
+        currency.code,
+      ),
+    [allPreviousTransactions, currency.code],
+  );
 
   const summary = useMemo(
     () => calcMonthSummary(transactions),
@@ -329,8 +341,7 @@ export function StatsScreen() {
       : String(year);
   const largestCategory = breakdown[0];
   const largestCategoryLabel = largestCategory
-    ? (ALL_CATEGORIES[largestCategory.category_id]?.label ??
-      largestCategory.category_id)
+    ? resolveCategory(largestCategory.category_id, categoriesById).label
     : null;
   const flowLabel = isOutflow ? "outflow" : "income";
   const accent = isOutflow ? palette.signalAmber : palette.signalMoss;
@@ -343,8 +354,19 @@ export function StatsScreen() {
         : activeTotalText.length > 10
           ? fs(34)
           : fs(42);
-  const isOfflineEmpty = !isOnline && allTransactions.length === 0;
+  const isOfflineIncomplete = !isOnline && !currentQuery.isCacheComplete;
+  const isOfflineEmptyIncomplete =
+    isOfflineIncomplete && allTransactions.length === 0;
+  const isOfflineEmptyCached =
+    !isOnline && currentQuery.isCacheComplete && allTransactions.length === 0;
   const hasCachedError = allTransactions.length > 0 && currentQuery.isError;
+  const allExcludedCurrencies = useMemo(
+    () =>
+      [
+        ...new Set([...excludedCurrencies, ...previousExcludedCurrencies]),
+      ].sort(),
+    [excludedCurrencies, previousExcludedCurrencies],
+  );
 
   const changeDate = useCallback(
     (offset: number) => {
@@ -429,7 +451,9 @@ export function StatsScreen() {
           ]}
         />
 
-        {excludedCount > 0 || previousExcludedCount > 0 ? (
+        {excludedCount > 0 ||
+        previousExcludedCount > 0 ||
+        unsyncedLocalCount > 0 ? (
           <View accessibilityRole="alert" style={styles.exclusionWarning}>
             <MaterialCommunityIcons
               color={palette.warning}
@@ -437,11 +461,34 @@ export function StatsScreen() {
               size={16}
             />
             <Text style={styles.exclusionWarningText}>
-              {excludedCount > 0 && previousExcludedCount > 0
-                ? `${excludedCount} current-period and ${previousExcludedCount} prior-period entries in another base currency were excluded from ${currency.code} reports.`
-                : excludedCount > 0
-                  ? `${excludedCount} ${excludedCount === 1 ? "historical entry" : "historical entries"} in another base currency excluded from ${currency.code} reports.`
-                  : `${previousExcludedCount} prior-period ${previousExcludedCount === 1 ? "entry" : "entries"} in another base currency excluded from the comparison baseline.`}
+              {[
+                excludedCount > 0 && previousExcludedCount > 0
+                  ? `${excludedCount} current-period and ${previousExcludedCount} prior-period entries (${allExcludedCurrencies.join(", ")}) excluded from ${currency.code} confirmed insights.`
+                  : excludedCount > 0
+                    ? `${excludedCount} ${excludedCount === 1 ? "historical entry" : "historical entries"} (${excludedCurrencies.join(", ")}) excluded from ${currency.code} confirmed insights.`
+                    : previousExcludedCount > 0
+                      ? `${previousExcludedCount} prior-period ${previousExcludedCount === 1 ? "entry" : "entries"} (${previousExcludedCurrencies.join(", ")}) excluded from the comparison baseline.`
+                      : null,
+                unsyncedLocalCount > 0
+                  ? `${unsyncedLocalCount} unsynced local ${unsyncedLocalCount === 1 ? "entry" : "entries"} excluded until synced.`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </Text>
+          </View>
+        ) : null}
+
+        {isOfflineIncomplete && allTransactions.length > 0 ? (
+          <View accessibilityRole="alert" style={styles.exclusionWarning}>
+            <MaterialCommunityIcons
+              color={palette.warning}
+              name="cloud-off-outline"
+              size={16}
+            />
+            <Text style={styles.exclusionWarningText}>
+              Incomplete offline cache · {periodLabel} has not been fully
+              fetched to this device.
             </Text>
           </View>
         ) : null}
@@ -461,12 +508,17 @@ export function StatsScreen() {
             loading
             title="Building this view"
           />
-        ) : isOfflineEmpty ? (
+        ) : isOfflineEmptyIncomplete ? (
           <StatePanel
             actionLabel="Retry"
-            description={`No cached ledger entries are available on this device for ${periodLabel}. Reconnect to load insights.`}
+            description={`This ${periodMode} has not been cached on this device yet. Reconnect to load complete insights for ${periodLabel}.`}
             onAction={refresh}
-            title="You're offline"
+            title="Incomplete offline cache"
+          />
+        ) : isOfflineEmptyCached ? (
+          <StatePanel
+            description={`No entries were recorded in ${periodLabel}.`}
+            title={`Empty ${periodMode}`}
           />
         ) : currentQuery.isError && allTransactions.length === 0 ? (
           <StatePanel
@@ -563,7 +615,10 @@ export function StatsScreen() {
                 </View>
 
                 {breakdown.map((item, index) => {
-                  const category = ALL_CATEGORIES[item.category_id];
+                  const category = resolveCategory(
+                    item.category_id,
+                    categoriesById,
+                  );
                   return (
                     <View key={item.category_id} style={styles.categoryRow}>
                       <Text style={styles.categoryRank}>
@@ -584,7 +639,7 @@ export function StatsScreen() {
                           stackCategoryAmount ? styles.categoryCopyStacked : null,
                         ]}>
                         <Text style={styles.categoryName}>
-                          {category?.label ?? item.category_id}
+                          {category.label}
                         </Text>
                         <Text style={styles.categoryShare}>
                           {item.percentage.toFixed(1)}% OF {flowLabel.toLocaleUpperCase()}

@@ -102,7 +102,9 @@ function resolveCategoryId(
 
   const allowed =
     type === "Revenue" ? REVENUE_CATEGORIES : EXPENDITURE_CATEGORIES;
-  const validForType = allowed.some((category) => category.id === categoryId);
+  const validForType =
+    categoryId === "uncategorized" ||
+    allowed.some((category) => category.id === categoryId);
   if (!ALL_CATEGORIES[categoryId] || !validForType) {
     throw new BackendError({
       code: "VALIDATION_FAILED",

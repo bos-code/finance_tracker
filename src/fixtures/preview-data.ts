@@ -1,7 +1,9 @@
 import type {
   Transaction,
   TransactionInsert,
+  TransactionUpdate,
 } from "@/services/supabase/transaction-service";
+import { multiplyByExchangeRate } from "@/utils/money";
 
 export const PREVIEW_USER = {
   uid: "preview-user",
@@ -48,7 +50,7 @@ function previewTransaction(
   return {
     ...data,
     account_id: data.account_id ?? PREVIEW_ACCOUNT_ID,
-    base_amount: Number((data.amount * exchangeRate).toFixed(2)),
+    base_amount: multiplyByExchangeRate(data.amount, exchangeRate),
     base_currency_code: data.base_currency_code ?? "USD",
     created_at: timestamp,
     currency_code: data.currency_code ?? "USD",
@@ -133,4 +135,59 @@ export async function createPreviewTransaction(
   });
   previewTransactions = [transaction, ...previewTransactions];
   return transaction;
+}
+
+export async function updatePreviewTransaction(
+  id: string,
+  patch: TransactionUpdate,
+): Promise<Transaction> {
+  const existing = previewTransactions.find((item) => item.id === id);
+  if (!existing) {
+    throw new Error("Preview transaction not found.");
+  }
+  const nextRate = patch.exchange_rate ?? existing.exchange_rate;
+  const nextAmount = patch.amount ?? existing.amount;
+  const updated: Transaction = {
+    ...existing,
+    ...patch,
+    base_amount: multiplyByExchangeRate(nextAmount, nextRate),
+    revision: existing.revision + 1,
+    updated_at: new Date().toISOString(),
+  };
+  previewTransactions = previewTransactions.map((item) =>
+    item.id === id ? updated : item,
+  );
+  return updated;
+}
+
+export async function deletePreviewTransaction(id: string): Promise<void> {
+  previewTransactions = previewTransactions.filter((item) => item.id !== id);
+}
+
+export async function restorePreviewTransaction(
+  transaction: Transaction,
+): Promise<Transaction> {
+  const restored: Transaction = {
+    ...transaction,
+    deleted_at: null,
+    lifecycle: "confirmed",
+    sync_state: "synced",
+    updated_at: new Date().toISOString(),
+  };
+  previewTransactions = [
+    restored,
+    ...previewTransactions.filter((item) => item.id !== restored.id),
+  ];
+  return restored;
+}
+
+export function searchPreviewTransactionsInRange(
+  startDate: string,
+  endDate: string,
+): Transaction[] {
+  return previewTransactions.filter(
+    (transaction) =>
+      transaction.transaction_date >= startDate &&
+      transaction.transaction_date <= endDate,
+  );
 }

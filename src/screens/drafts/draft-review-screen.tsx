@@ -64,11 +64,23 @@ function fieldText(draft: TransactionDraftContract, fieldName: string) {
   return value === null || value === undefined ? "" : String(value);
 }
 
+const CATEGORY_KEY_ALIASES: Record<string, string> = {
+  education: "school",
+  food: "eat",
+  housing: "house",
+};
+
+function normalizeDraftCategoryKey(value: string) {
+  const lowered = value.trim().toLowerCase();
+  if (!lowered) return "";
+  return CATEGORY_KEY_ALIASES[lowered] ?? lowered;
+}
+
 function formFromDraft(draft: TransactionDraftContract): DraftForm {
   const type = fieldText(draft, "type");
   return {
     amount: fieldText(draft, "amount"),
-    category: fieldText(draft, "category_key"),
+    category: normalizeDraftCategoryKey(fieldText(draft, "category_key")),
     currency: fieldText(draft, "currency_code"),
     date: fieldText(draft, "transaction_date"),
     description: fieldText(draft, "description"),
@@ -171,13 +183,18 @@ export function DraftReviewScreen() {
   const { palette } = useTheme();
   const styles = useStyles(createStyles);
   const { user } = useAuth();
-  const { workspace } = useWorkspace();
+  const { categoriesForType, workspace } = useWorkspace();
   const { isOnline } = useOffline();
   const workspaceId = workspace?.id ?? "";
   const [sourceText, setSourceText] = useState("");
   const [selectedDraft, setSelectedDraft] =
     useState<TransactionDraftContract | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);
+  const categoryOptions = useMemo(
+    () =>
+      categoriesForType(form.type === "Revenue" ? "Revenue" : "Expenditure"),
+    [categoriesForType, form.type],
+  );
 
   const draftsQuery = useTransactionDrafts(workspaceId, {
     includeConfirmed: false,
@@ -541,15 +558,44 @@ export function DraftReviewScreen() {
                 placeholder="YYYY-MM-DD"
                 value={form.date}
               />
-              <FinanceField
-                autoCapitalize="none"
-                label="Category key"
-                onChangeText={(category) =>
-                  setForm((current) => ({ ...current, category }))
-                }
-                placeholder="food"
-                value={form.category}
-              />
+              <View style={styles.typeGroup}>
+                <Text style={styles.fieldLabel}>CATEGORY</Text>
+                <View style={styles.categoryChipGrid}>
+                  {categoryOptions.map((category) => {
+                    const selected = form.category === category.id;
+                    return (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        key={category.id}
+                        onPress={() =>
+                          setForm((current) => ({
+                            ...current,
+                            category: category.id,
+                          }))
+                        }
+                        style={({ pressed }) => [
+                          styles.categoryOptionChip,
+                          selected ? styles.categoryOptionChipSelected : null,
+                          { opacity: pressed ? 0.62 : 1 },
+                        ]}>
+                        <MaterialCommunityIcons
+                          color={selected ? palette.onPrimary : category.color}
+                          name={category.icon as never}
+                          size={15}
+                        />
+                        <Text
+                          style={[
+                            styles.categoryOptionText,
+                            selected ? styles.categoryOptionTextSelected : null,
+                          ]}>
+                          {category.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
               <FinanceField
                 label="Merchant"
                 onChangeText={(merchant) =>
@@ -871,4 +917,27 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   typeButtonTextSelected: { color: palette.onPrimary },
   fieldGrid: { gap: 18 },
+  categoryChipGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  categoryOptionChip: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.lineStrong,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  categoryOptionChipSelected: {
+    backgroundColor: palette.text,
+    borderColor: palette.text,
+  },
+  categoryOptionText: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+  },
+  categoryOptionTextSelected: { color: palette.onPrimary },
 });
