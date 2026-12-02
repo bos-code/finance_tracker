@@ -127,18 +127,18 @@ function buildTrend(
 }
 
 function SectionHeading({
-  index,
   label,
+  trailing,
 }: {
-  index: string;
+  index?: string;
   label: string;
+  trailing?: string;
 }) {
   const styles = useStyles(createStyles);
   return (
     <View style={styles.sectionHeading}>
-      <Text style={styles.sectionIndex}>{index}</Text>
-      <View style={styles.sectionRule} />
       <Text style={styles.sectionLabel}>{label}</Text>
+      {trailing ? <Text style={styles.sectionTrailing}>{trailing}</Text> : null}
     </View>
   );
 }
@@ -154,7 +154,7 @@ function TrendStripes({
   data: TrendPoint[];
   isYearMode: boolean;
 }) {
-  const { palette, fontScale: themeFontScale } = useTheme();
+  const { fontScale: themeFontScale } = useTheme();
   const { width, fontScale: systemFontScale } = useWindowDimensions();
   const styles = useStyles(createStyles);
   const effectiveFontScale = Math.max(
@@ -195,7 +195,9 @@ function TrendStripes({
             style={[
               styles.stripe,
               {
-                backgroundColor: isPeak ? accent : palette.textQuiet,
+                backgroundColor: isPeak
+                  ? accent
+                  : withAlpha(accent, point.value > 0 ? 0.36 : 0.14),
                 height,
               },
             ]}
@@ -230,7 +232,7 @@ function TrendStripes({
 }
 
 export function StatsScreen() {
-  const { palette, fontScale: themeFontScale, fs } = useTheme();
+  const { isDark, palette, fontScale: themeFontScale, fs } = useTheme();
   const { fontScale: systemFontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { isOnline } = useOffline();
@@ -541,15 +543,6 @@ export function StatsScreen() {
           </View>
         ) : null}
 
-        <View style={styles.flowControl}>
-          <SegmentedControl
-            accessibilityLabel="Insight flow type"
-            onChange={chooseFlow}
-            options={FLOW_OPTIONS}
-            value={flowType}
-          />
-        </View>
-
         {currentQuery.isLoading ? (
           <StatePanel
             description="Calculating totals and distribution from your ledger."
@@ -601,10 +594,36 @@ export function StatsScreen() {
             ) : null}
 
             <View style={styles.focusPanel}>
-              <View style={[styles.focusSignal, { backgroundColor: accent }]} />
-              <Text style={styles.focusEyebrow}>
-                TOTAL {flowLabel.toLocaleUpperCase()} / {periodLabel.toLocaleUpperCase()}
-              </Text>
+              <View style={styles.focusHeaderRow}>
+                <Text style={styles.focusEyebrow}>
+                  Total {flowLabel} · {periodLabel}
+                </Text>
+                <View style={styles.inlineFlowSwitch}>
+                  {FLOW_OPTIONS.map((option) => {
+                    const selected = flowType === option.value;
+                    return (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        key={option.value}
+                        onPress={() => chooseFlow(option.value)}
+                        style={({ pressed }) => [
+                          styles.inlineFlowPill,
+                          selected ? styles.inlineFlowPillActive : null,
+                          { opacity: pressed ? 0.68 : 1 },
+                        ]}>
+                        <Text
+                          style={[
+                            styles.inlineFlowText,
+                            selected ? styles.inlineFlowTextActive : null,
+                          ]}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
               <Text
                 accessibilityLabel={`Total ${flowLabel}, ${activeTotalText}`}
                 adjustsFontSizeToFit={effectiveFontScale < 1.4}
@@ -614,15 +633,16 @@ export function StatsScreen() {
                 {activeTotalText}
               </Text>
               <View style={styles.focusMetaRow}>
-                <Text style={styles.focusMeta}>
-                  {activeCount} {activeCount === 1 ? "entry" : "entries"}
-                </Text>
-                <View style={styles.focusMetaRule} />
+                <View style={styles.focusBadge}>
+                  <Text style={styles.focusBadgeText}>
+                    {activeCount} {activeCount === 1 ? "entry" : "entries"}
+                  </Text>
+                </View>
                 <Text style={styles.focusMeta}>{comparison}</Text>
               </View>
             </View>
 
-            <SectionHeading index="01" label="MOVEMENT" />
+            <SectionHeading label="Movement" trailing={periodLabel} />
             {activeTotal > 0 ? (
               <TrendStripes
                 accent={accent}
@@ -637,7 +657,7 @@ export function StatsScreen() {
               />
             )}
 
-            <SectionHeading index="02" label="DISTRIBUTION" />
+            <SectionHeading label="Category breakdown" />
             {breakdown.length === 0 ? (
               <StatePanel
                 description={`There is no ${flowLabel} to rank for ${periodLabel}.`}
@@ -667,51 +687,86 @@ export function StatsScreen() {
                     item.category_id,
                     categoriesById,
                   );
+                  const signalColor =
+                    palette[CATEGORY_SIGNALS[index % CATEGORY_SIGNALS.length]];
+                  const pctWidth = Math.max(4, Math.min(100, item.percentage));
                   return (
-                    <View key={item.category_id} style={styles.categoryRow}>
-                      <Text style={styles.categoryRank}>
-                        {(index + 1).toString().padStart(2, "0")}
-                      </Text>
+                    <View
+                      key={item.category_id}
+                      style={[
+                        styles.categoryRow,
+                        index === 0 ? styles.categoryRowFirst : null,
+                      ]}>
                       <View
                         style={[
-                          styles.categorySignal,
+                          styles.categoryIconBadge,
                           {
-                            backgroundColor:
-                              palette[CATEGORY_SIGNALS[index % CATEGORY_SIGNALS.length]],
+                            backgroundColor: withAlpha(
+                              signalColor,
+                              isDark ? 0.22 : 0.12,
+                            ),
                           },
-                        ]}
-                      />
+                        ]}>
+                        <MaterialCommunityIcons
+                          color={signalColor}
+                          name={(category.icon || "circle-outline") as never}
+                          size={18}
+                        />
+                      </View>
                       <View
                         style={[
                           styles.categoryCopy,
                           stackCategoryAmount ? styles.categoryCopyStacked : null,
                         ]}>
-                        <Text style={styles.categoryName}>
-                          {category.label}
-                        </Text>
-                        <Text style={styles.categoryShare}>
-                          {item.percentage.toFixed(1)}% OF {flowLabel.toLocaleUpperCase()}
-                        </Text>
+                        <View style={styles.categoryTopLine}>
+                          <Text numberOfLines={1} style={styles.categoryName}>
+                            {category.label}
+                          </Text>
+                          {!stackCategoryAmount ? (
+                            <Text style={styles.categoryAmount}>
+                              {formatMoney(item.total, currency)}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View style={styles.categoryBarRow}>
+                          <View
+                            style={[
+                              styles.categoryBarTrack,
+                              {
+                                backgroundColor: withAlpha(
+                                  signalColor,
+                                  isDark ? 0.2 : 0.12,
+                                ),
+                              },
+                            ]}>
+                            <View
+                              style={[
+                                styles.categoryBarFill,
+                                {
+                                  backgroundColor: signalColor,
+                                  width: `${pctWidth}%`,
+                                },
+                              ]}
+                            />
+                          </View>
+                          <Text style={styles.categoryShare}>
+                            {item.percentage.toFixed(0)}%
+                          </Text>
+                        </View>
                         {stackCategoryAmount ? (
                           <Text style={[styles.categoryAmount, styles.categoryAmountStacked]}>
                             {formatMoney(item.total, currency)}
                           </Text>
                         ) : null}
                       </View>
-                      {!stackCategoryAmount ? (
-                        <Text style={styles.categoryAmount}>
-                          {formatMoney(item.total, currency)}
-                        </Text>
-                      ) : null}
                     </View>
                   );
                 })}
               </View>
             )}
 
-            <SectionHeading index="03" label="READOUT" />
+            <SectionHeading label="Readout" />
             <View style={styles.readout}>
-              <View style={styles.readoutThread} />
               <Text style={styles.readoutTitle}>What the ledger says</Text>
               {largestCategory && largestCategoryLabel ? (
                 <Text style={styles.readoutBody}>
@@ -730,7 +785,7 @@ export function StatsScreen() {
               </Text>
             </View>
 
-            <SectionHeading index="04" label="SMART ANALYTICS" />
+            <SectionHeading label="Smart analytics" />
             <View style={styles.smartStack}>
               {smartMetrics.scope.excludedCurrencyCount > 0 ||
               smartMetrics.scope.unconfirmedExcludedCount > 0 ||
@@ -1030,7 +1085,7 @@ export function StatsScreen() {
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   content: {
     alignSelf: "center",
@@ -1038,8 +1093,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     paddingHorizontal: 20,
     width: "100%",
   },
-  headingWrap: { marginBottom: -8 },
-  flowControl: { marginBottom: 10, marginTop: 8 },
+  headingWrap: { marginBottom: 0 },
   exclusionWarning: {
     alignItems: "center",
     backgroundColor: withAlpha(palette.warning, 0.08),
@@ -1089,88 +1143,155 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(11),
   },
   focusPanel: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    minHeight: 148,
-    paddingBottom: 18,
-    paddingTop: 14,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
+    marginTop: 10,
+    padding: 18,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
-  focusSignal: { height: 1, marginBottom: 12, width: 64 },
+  focusHeaderRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between",
+  },
   focusEyebrow: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-    letterSpacing: 0.75,
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
+  },
+  inlineFlowSwitch: {
+    backgroundColor: isDark
+      ? palette.surface
+      : withAlpha(palette.line, 0.5),
+    borderRadius: 10,
+    flexDirection: "row",
+    gap: 2,
+    padding: 3,
+  },
+  inlineFlowPill: {
+    borderRadius: 8,
+    justifyContent: "center",
+    minHeight: 32,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  inlineFlowPillActive: {
+    backgroundColor: palette.surfaceRaised,
+    elevation: isDark ? 0 : 1,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: isDark ? 0.2 : 0.06,
+    shadowRadius: 3,
+  },
+  inlineFlowText: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+  },
+  inlineFlowTextActive: {
+    color: palette.text,
+    fontFamily: fonts.bodyBold,
   },
   focusAmount: {
     color: palette.text,
     fontFamily: fonts.display,
-    fontSize: fs(42),
+    fontSize: fs(38),
     fontVariant: ["tabular-nums"],
     letterSpacing: -1,
-    marginTop: 6,
+    marginTop: 10,
   },
   focusMetaRow: {
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginTop: 12,
+    marginTop: 10,
   },
-  focusMeta: {
-    color: palette.textQuiet,
-    flexShrink: 1,
-    fontFamily: fonts.body,
+  focusBadge: {
+    backgroundColor: palette.surface,
+    borderColor: palette.line,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  focusBadgeText: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
     fontSize: fs(10),
   },
-  focusMetaRule: { backgroundColor: palette.lineStrong, height: 1, width: 18 },
+  focusMeta: {
+    color: palette.textMuted,
+    flexShrink: 1,
+    fontFamily: fonts.body,
+    fontSize: fs(11),
+  },
   sectionHeading: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 11,
-    minHeight: 50,
+    gap: 10,
+    justifyContent: "space-between",
+    marginBottom: 8,
+    marginTop: 18,
   },
-  sectionIndex: {
-    color: palette.signalCyan,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-  },
-  sectionRule: { backgroundColor: palette.lineStrong, height: 1, width: 28 },
   sectionLabel: {
-    color: palette.textMuted,
-    fontFamily: fonts.ledger,
-    fontSize: fs(9),
-    letterSpacing: 0.9,
+    color: palette.text,
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(16),
+  },
+  sectionTrailing: {
+    color: palette.textQuiet,
+    fontFamily: fonts.body,
+    fontSize: fs(12),
   },
   trendPanel: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
     justifyContent: "flex-end",
     minHeight: 176,
-    paddingTop: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    paddingTop: 22,
     position: "relative",
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   trendGrid: {
-    bottom: 32,
+    bottom: 42,
     justifyContent: "space-between",
-    left: 0,
+    left: 14,
     position: "absolute",
-    right: 0,
-    top: 28,
+    right: 14,
+    top: 52,
   },
-  trendGridLine: { backgroundColor: withAlpha(palette.line, 0.7), height: 1 },
+  trendGridLine: { backgroundColor: withAlpha(palette.line, 0.65), height: 1 },
   trendRow: {
     alignItems: "flex-end",
     flexDirection: "row",
     justifyContent: "space-around",
-    minHeight: 160,
+    minHeight: 144,
   },
   trendRowScroll: {
     alignItems: "flex-end",
     flexDirection: "row",
     flexGrow: 1,
     justifyContent: "space-between",
-    minHeight: 160,
+    minHeight: 144,
   },
   trendItem: {
     alignItems: "center",
@@ -1188,114 +1309,149 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     minWidth: 56,
   },
   trendAmount: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     fontFamily: fonts.ledger,
-    fontSize: fs(6),
+    fontSize: fs(7),
     fontVariant: ["tabular-nums"],
-    marginBottom: 4,
+    marginBottom: 5,
     maxWidth: "100%",
     textAlign: "center",
   },
   stripeTrack: {
     alignItems: "center",
-    height: 100,
+    height: 92,
     justifyContent: "flex-end",
-    width: 16,
+    width: 18,
   },
-  stripe: { borderRadius: 4, width: 8 },
+  stripe: { borderRadius: 6, width: 12 },
   trendLabel: {
     color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(7),
-    marginTop: 8,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(10),
+    marginTop: 7,
     textAlign: "center",
   },
   distributionPanel: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   distributionRail: {
-    borderRadius: 4,
+    borderRadius: 999,
     flexDirection: "row",
     gap: 2,
     height: 8,
-    marginBottom: 12,
+    marginBottom: 10,
     overflow: "hidden",
   },
   categoryRow: {
     alignItems: "center",
-    borderTopColor: palette.line,
+    borderTopColor: withAlpha(palette.line, 0.7),
     borderTopWidth: 1,
     flexDirection: "row",
-    minHeight: 70,
-    paddingVertical: 12,
+    gap: 12,
+    minHeight: 64,
+    paddingVertical: 11,
   },
-  categoryRank: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-    minWidth: 32,
+  categoryRowFirst: {
+    borderTopWidth: 0,
   },
-  categorySignal: {
-    borderRadius: 1.5,
-    height: 30,
-    marginRight: 12,
-    width: 3,
+  categoryIconBadge: {
+    alignItems: "center",
+    borderCurve: "continuous",
+    borderRadius: 11,
+    flexShrink: 0,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
   },
-  categoryCopy: { flex: 1, gap: 4, marginRight: 12, minWidth: 0 },
-  categoryCopyStacked: { marginRight: 0 },
+  categoryCopy: { flex: 1, gap: 6, minWidth: 0 },
+  categoryCopyStacked: { gap: 4 },
+  categoryTopLine: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    justifyContent: "space-between",
+  },
   categoryName: {
     color: palette.text,
+    flex: 1,
     fontFamily: fonts.bodySemiBold,
     fontSize: fs(13),
+    minWidth: 0,
+  },
+  categoryBarRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+  },
+  categoryBarTrack: {
+    borderRadius: 999,
+    flex: 1,
+    height: 6,
+    overflow: "hidden",
+  },
+  categoryBarFill: {
+    borderRadius: 999,
+    height: 6,
   },
   categoryShare: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     fontFamily: fonts.ledger,
-    fontSize: fs(7),
-    letterSpacing: 0.25,
+    fontSize: fs(9),
+    fontVariant: ["tabular-nums"],
+    minWidth: 30,
+    textAlign: "right",
   },
   categoryAmount: {
     color: palette.text,
-    fontFamily: fonts.ledger,
-    fontSize: fs(10),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(13),
     fontVariant: ["tabular-nums"],
     textAlign: "right",
   },
   categoryAmountStacked: {
-    marginTop: 4,
+    marginTop: 2,
     textAlign: "left",
   },
   readout: {
-    backgroundColor: withAlpha(palette.tint, 0.025),
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 20,
-  },
-  readoutThread: {
-    backgroundColor: palette.signalViolet,
-    height: 1,
-    marginBottom: 18,
-    width: 52,
+    elevation: isDark ? 0 : 1,
+    padding: 18,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   readoutTitle: {
     color: palette.text,
-    fontFamily: fonts.display,
-    fontSize: fs(21),
-    marginBottom: 10,
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(16),
+    marginBottom: 8,
   },
   readoutBody: {
     color: palette.textMuted,
     fontFamily: fonts.body,
-    fontSize: fs(12),
-    lineHeight: lh(12, 19),
+    fontSize: fs(13),
+    lineHeight: lh(13, 19),
   },
   readoutDivider: {
-    backgroundColor: palette.line,
+    backgroundColor: withAlpha(palette.line, 0.75),
     height: 1,
-    marginVertical: 14,
+    marginVertical: 12,
   },
   smartStack: {
     gap: 12,
@@ -1319,12 +1475,17 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     lineHeight: lh(10, 15),
   },
   smartCard: {
-    backgroundColor: palette.surface,
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
+    elevation: isDark ? 0 : 1,
     padding: 16,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.16 : 0.04,
+    shadowRadius: 8,
   },
   smartCardHeader: {
     alignItems: "center",

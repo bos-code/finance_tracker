@@ -242,7 +242,7 @@ function GoalLedgerRow({
   onEdit: () => void;
   onToggleStatus: () => void;
 }) {
-  const { palette } = useTheme();
+  const { isDark, palette } = useTheme();
   const styles = useStyles(createStyles);
   const progress = getGoalProgress(goal);
   const remaining = Math.max(goal.target_amount - goal.saved_amount, 0);
@@ -251,31 +251,45 @@ function GoalLedgerRow({
     !isComplete &&
     goal.target_date != null &&
     goal.target_date < toLocalDateString(new Date());
-  const statusLabel = isComplete ? "COMPLETE" : isOverdue ? "OVERDUE" : "ACTIVE";
+  const statusLabel = isComplete ? "Complete" : isOverdue ? "Overdue" : "Active";
   const statusColor = isComplete
     ? palette.income
     : isOverdue
       ? palette.expense
-      : palette.textQuiet;
+      : palette.action;
 
   return (
     <View style={styles.goalRow}>
-      <View style={[styles.goalSignal, { backgroundColor: goal.color }]} />
       <View style={styles.goalTopline}>
-        <View style={styles.goalIcon}>
+        <View
+          style={[
+            styles.goalIcon,
+            { backgroundColor: withAlpha(goal.color, isDark ? 0.24 : 0.14) },
+          ]}>
           <MaterialCommunityIcons
-            color={palette.textMuted}
+            color={palette.text}
             name={goal.icon_name as never}
-            size={19}
+            size={20}
           />
         </View>
         <View style={styles.goalTitleGroup}>
           <Text numberOfLines={2} style={styles.goalTitle}>
             {goal.title}
           </Text>
-          <Text style={[styles.goalStatus, { color: statusColor }]}>
-            {statusLabel} / {goal.goal_type === "saving" ? "SAVINGS" : "PURCHASE"}
-          </Text>
+          <View style={styles.goalSubtitleRow}>
+            <View
+              style={[
+                styles.goalStatusPill,
+                { backgroundColor: withAlpha(statusColor, isDark ? 0.2 : 0.1) },
+              ]}>
+              <Text style={[styles.goalStatus, { color: statusColor }]}>
+                {statusLabel}
+              </Text>
+            </View>
+            <Text style={styles.goalKindLabel}>
+              {goal.goal_type === "saving" ? "Savings" : "Purchase"}
+            </Text>
+          </View>
         </View>
         <View style={styles.goalDateGroup}>
           <Text style={styles.goalDateLabel}>DUE</Text>
@@ -803,8 +817,7 @@ export function GoalsScreen() {
         ) : null}
 
         <View style={styles.reservePanel}>
-          <View style={styles.reserveThread} />
-          <Text style={styles.reserveLabel}>RESERVED CAPITAL / {currency.code}</Text>
+          <Text style={styles.reserveLabel}>Reserved capital · {currency.code}</Text>
           <Text
             accessibilityLabel={`Reserved in ${currency.code}, ${formattedReserveAmount}`}
             adjustsFontSizeToFit
@@ -858,11 +871,12 @@ export function GoalsScreen() {
         </View>
 
         <View style={styles.listHeader}>
-          <Text style={styles.listHeaderText}>PLAN LEDGER</Text>
-          <View style={styles.listHeaderRule} />
-          <Text style={styles.listHeaderCount}>
-            {filteredGoals.length.toString().padStart(2, "0")}
-          </Text>
+          <Text style={styles.listHeaderText}>Your goals</Text>
+          <View style={styles.listHeaderBadge}>
+            <Text style={styles.listHeaderCount}>
+              {filteredGoals.length.toString().padStart(2, "0")}
+            </Text>
+          </View>
         </View>
 
         {goalsQuery.isLoading ? (
@@ -1208,7 +1222,7 @@ export function GoalsScreen() {
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   content: {
     alignSelf: "center",
@@ -1221,26 +1235,26 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   reminderButton: {
     alignItems: "center",
     backgroundColor: palette.surfaceRaised,
-    borderColor: palette.line,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderRadius: 14,
     borderWidth: 1,
-    height: 48,
+    height: 46,
     justifyContent: "center",
-    marginLeft: 12,
-    minHeight: 48,
-    minWidth: 48,
-    width: 48,
+    marginLeft: 10,
+    minHeight: 46,
+    minWidth: 46,
+    width: 46,
   },
   addButton: {
     alignItems: "center",
     backgroundColor: palette.action,
     borderRadius: 14,
-    height: 48,
+    height: 46,
     justifyContent: "center",
-    marginLeft: 10,
-    minHeight: 48,
-    minWidth: 48,
-    width: 48,
+    marginLeft: 8,
+    minHeight: 46,
+    minWidth: 46,
+    width: 46,
   },
   offlineBanner: {
     alignItems: "center",
@@ -1250,7 +1264,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flexDirection: "row",
     gap: 10,
-    marginBottom: 16,
+    marginBottom: 14,
     paddingHorizontal: 14,
     paddingVertical: 10,
   },
@@ -1267,26 +1281,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     lineHeight: lh(11, 16),
   },
   reservePanel: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    paddingBottom: 18,
-  },
-  reserveThread: {
-    backgroundColor: palette.signalViolet,
-    height: 1,
-    marginBottom: 14,
-    width: 72,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
+    marginBottom: 10,
+    padding: 18,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   reserveLabel: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-    letterSpacing: 0.8,
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
   },
   reserveAmount: {
     color: palette.text,
     fontFamily: fonts.display,
-    fontSize: fs(42),
+    fontSize: fs(38),
     fontVariant: ["tabular-nums"],
     letterSpacing: -1,
     marginTop: 8,
@@ -1295,84 +1311,115 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
-    marginTop: 12,
+    gap: 8,
+    marginTop: 10,
   },
   reserveMetaText: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     flexShrink: 1,
     fontFamily: fonts.body,
-    fontSize: fs(10),
+    fontSize: fs(12),
   },
-  reserveMetaRule: { backgroundColor: palette.lineStrong, height: 1, width: 18 },
+  reserveMetaRule: {
+    backgroundColor: palette.lineStrong,
+    borderRadius: 2,
+    height: 3,
+    width: 3,
+  },
   filterWrap: { marginTop: 12 },
   listHeader: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
-    minHeight: 48,
+    gap: 10,
+    justifyContent: "space-between",
+    marginBottom: 8,
+    marginTop: 14,
   },
   listHeaderText: {
+    color: palette.text,
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(16),
+  },
+  listHeaderBadge: {
+    backgroundColor: palette.surfaceRaised,
+    borderColor: palette.line,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  listHeaderCount: {
     color: palette.textMuted,
     fontFamily: fonts.ledger,
-    fontSize: fs(9),
-    letterSpacing: 0.9,
+    fontSize: fs(10),
   },
-  listHeaderRule: { backgroundColor: palette.line, flex: 1, height: 1 },
-  listHeaderCount: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(9),
-  },
-  goalLedger: { borderTopColor: palette.line, borderTopWidth: 1 },
+  goalLedger: { gap: 12 },
   goalRow: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    paddingBottom: 22,
-    paddingLeft: 14,
-    paddingTop: 22,
-    position: "relative",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
+    padding: 18,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
-  goalSignal: { bottom: 22, left: 0, position: "absolute", top: 22, width: 1 },
   goalTopline: { alignItems: "center", flexDirection: "row" },
   goalIcon: {
     alignItems: "center",
-    borderColor: palette.line,
+    borderCurve: "continuous",
     borderRadius: 13,
-    borderWidth: 1,
-    height: 40,
+    height: 42,
     justifyContent: "center",
     marginRight: 12,
-    width: 40,
+    width: 42,
   },
   goalTitleGroup: { flex: 1, gap: 5, marginRight: 10, minWidth: 0 },
   goalTitle: {
     color: palette.text,
-    fontFamily: fonts.display,
-    fontSize: fs(20),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(16),
+  },
+  goalSubtitleRow: {
+    alignItems: "center",
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 7,
+  },
+  goalStatusPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
   goalStatus: {
-    fontFamily: fonts.ledger,
-    fontSize: fs(7),
-    letterSpacing: 0.55,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(10),
   },
-  goalDateGroup: { alignItems: "flex-end", flexShrink: 0, gap: 5 },
-  goalDateLabel: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(7),
-  },
-  goalDate: {
-    color: palette.textMuted,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
-  },
-  goalNotes: {
+  goalKindLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.body,
     fontSize: fs(11),
-    lineHeight: lh(11, 17),
-    marginTop: 14,
+  },
+  goalDateGroup: { alignItems: "flex-end", flexShrink: 0, gap: 3 },
+  goalDateLabel: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(8),
+  },
+  goalDate: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+  },
+  goalNotes: {
+    color: palette.textMuted,
+    fontFamily: fonts.body,
+    fontSize: fs(12),
+    lineHeight: lh(12, 18),
+    marginTop: 12,
     maxWidth: 420,
   },
   goalAmounts: {
@@ -1380,7 +1427,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexWrap: "wrap",
     gap: 12,
     justifyContent: "space-between",
-    marginTop: 20,
+    marginTop: 16,
   },
   goalAmountColumn: {
     flexShrink: 1,
@@ -1390,26 +1437,28 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   amountLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
-    fontSize: fs(7),
-    letterSpacing: 0.55,
-    marginBottom: 5,
+    fontSize: fs(8),
+    letterSpacing: 0.5,
+    marginBottom: 4,
   },
   amountValue: {
     color: palette.text,
-    fontFamily: fonts.ledger,
-    fontSize: fs(11),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(14),
     fontVariant: ["tabular-nums"],
   },
   progressTrack: {
-    backgroundColor: palette.line,
-    borderRadius: 2,
-    height: 4,
-    marginTop: 15,
+    backgroundColor: isDark
+      ? palette.surface
+      : withAlpha(palette.line, 0.7),
+    borderRadius: 999,
+    height: 8,
+    marginTop: 12,
     overflow: "hidden",
   },
   progressValue: {
-    borderRadius: 2,
-    height: 4,
+    borderRadius: 999,
+    height: 8,
     transformOrigin: "left",
     width: "100%",
   },

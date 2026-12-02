@@ -1,3 +1,4 @@
+import { withAlpha } from "@/theme/colors";
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 import { resolveCategory, type Category } from "@/constants/categories";
 import { formatTransactionSourceLabel } from "@/contracts/backend";
@@ -46,7 +47,7 @@ export function LedgerEntryRow({
   onPress?: () => void;
   transaction: Transaction;
 }) {
-  const { fontScale, palette } = useTheme();
+  const { fontScale, isDark, palette } = useTheme();
   const styles = useStyles(createStyles);
   const stackAmount =
     Math.max(
@@ -96,15 +97,16 @@ export function LedgerEntryRow({
       ]}>
       <View
         style={[
-          styles.signal,
+          styles.iconBadge,
           {
-            backgroundColor: isIncome ? palette.income : palette.expense,
+            backgroundColor: withAlpha(
+              isIncome ? palette.income : palette.action,
+              isDark ? 0.2 : 0.1,
+            ),
           },
-        ]}
-      />
-      <View style={styles.icon}>
+        ]}>
         <MaterialCommunityIcons
-          color={palette.textMuted}
+          color={isIncome ? palette.income : palette.action}
           name={(category.icon || "circle-outline") as never}
           size={19}
         />
@@ -114,9 +116,11 @@ export function LedgerEntryRow({
           {transaction.note || category.label}
         </Text>
         <View style={styles.metaRow}>
-          <View style={styles.sourcePill}>
-            <Text style={styles.sourcePillText}>{sourceLabel}</Text>
-          </View>
+          {transaction.source !== "mobile_app" ? (
+            <View style={styles.sourcePill}>
+              <Text style={styles.sourcePillText}>{sourceLabel}</Text>
+            </View>
+          ) : null}
           <Text numberOfLines={2} style={styles.meta}>
             {category.label}
             {accountName ? ` · ${accountName}` : ""} · {dateLabel}
@@ -130,35 +134,43 @@ export function LedgerEntryRow({
   );
 }
 
-const createStyles = ({ palette, fonts, fs }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
     container: {
       alignItems: "center",
-      borderBottomColor: palette.line,
-      borderBottomWidth: 1,
+      backgroundColor: palette.surfaceRaised,
+      borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.78),
+      borderCurve: "continuous",
+      borderRadius: 16,
+      borderWidth: 1,
+      elevation: isDark ? 0 : 1,
       flexDirection: "row",
+      marginBottom: 8,
+      marginHorizontal: 20,
       minHeight: 70,
       paddingHorizontal: 14,
-      paddingVertical: 10,
+      paddingVertical: 11,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: isDark ? 0.16 : 0.04,
+      shadowRadius: 6,
     },
-    signal: {
-      borderRadius: 2,
-      height: 28,
-      marginRight: 12,
-      width: 3,
-    },
-    icon: {
+    iconBadge: {
       alignItems: "center",
+      borderCurve: "continuous",
+      borderRadius: 12,
+      flexShrink: 0,
+      height: 40,
       justifyContent: "center",
       marginRight: 12,
-      width: 24,
+      width: 40,
     },
-    copy: { flex: 1, gap: 5, marginRight: 8, minWidth: 0 },
+    copy: { flex: 1, gap: 3, marginRight: 8, minWidth: 0 },
     copyStacked: { marginRight: 0 },
     name: {
       color: palette.text,
       fontFamily: fonts.bodySemiBold,
-      fontSize: fs(13),
+      fontSize: fs(14),
     },
     metaRow: {
       alignItems: "center",
@@ -167,30 +179,27 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
       gap: 6,
     },
     sourcePill: {
-      borderColor: palette.lineStrong,
+      backgroundColor: withAlpha(palette.action, isDark ? 0.18 : 0.08),
       borderRadius: 6,
-      borderWidth: 1,
       paddingHorizontal: 6,
       paddingVertical: 2,
     },
     sourcePillText: {
-      color: palette.textMuted,
-      fontFamily: fonts.ledger,
-      fontSize: fs(7),
-      letterSpacing: 0.45,
-      textTransform: "uppercase",
+      color: palette.action,
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(9),
+      letterSpacing: 0.3,
     },
     meta: {
-      color: palette.textQuiet,
+      color: palette.textMuted,
       flexShrink: 1,
-      fontFamily: fonts.ledger,
-      fontSize: fs(8),
-      letterSpacing: 0.35,
+      fontFamily: fonts.body,
+      fontSize: fs(11),
     },
     amount: {
       flexShrink: 0,
-      fontFamily: fonts.ledgerBold,
-      fontSize: fs(11),
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(14),
       fontVariant: ["tabular-nums"],
       textAlign: "right",
     },
