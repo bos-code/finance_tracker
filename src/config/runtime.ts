@@ -83,7 +83,14 @@ export function resolveRuntimeEnv(
   };
 }
 
-const resolvedRuntime = resolveRuntimeEnv(process.env);
+const resolvedRuntime = resolveRuntimeEnv({
+  EXPO_PUBLIC_APP_ENV: process.env.EXPO_PUBLIC_APP_ENV,
+  EXPO_PUBLIC_BACKEND_URL: process.env.EXPO_PUBLIC_BACKEND_URL,
+  EXPO_PUBLIC_TELEGRAM_BOT_USERNAME:
+    process.env.EXPO_PUBLIC_TELEGRAM_BOT_USERNAME,
+  EXPO_PUBLIC_UI_PREVIEW: process.env.EXPO_PUBLIC_UI_PREVIEW,
+  NODE_ENV: process.env.NODE_ENV,
+});
 
 export const APP_ENVIRONMENT = resolvedRuntime.appEnvironment;
 export const BACKEND_URL = resolvedRuntime.backendUrl;

@@ -1,3 +1,4 @@
+import { withAlpha } from "@/theme/colors";
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -52,18 +53,24 @@ export function StatePanel({
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
     container: {
       alignItems: "center",
-      borderColor: palette.line,
+      backgroundColor: palette.surfaceRaised,
+      borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
       borderCurve: "continuous",
       borderRadius: 18,
       borderWidth: 1,
+      elevation: isDark ? 0 : 1,
       flexDirection: "row",
       gap: 12,
-      minHeight: 92,
+      minHeight: 88,
       padding: 16,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.16 : 0.04,
+      shadowRadius: 8,
     },
     containerWrap: {
       flexWrap: "wrap",

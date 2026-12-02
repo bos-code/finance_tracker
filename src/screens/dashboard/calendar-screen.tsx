@@ -75,6 +75,7 @@ type CalendarDay = {
 
 type LedgerSection = {
   data: Transaction[];
+  dayNet: number | null;
   key: string;
   title: string;
 };
@@ -378,12 +379,19 @@ export function CalendarScreen() {
       grouped.set(key, existing);
     }
 
-    return [...grouped.entries()].map(([key, data]) => ({
-      data,
-      key,
-      title: sectionTitle(key),
-    }));
-  }, [filteredTransactions]);
+    return [...grouped.entries()].map(([key, data]) => {
+      const confirmedTotal = dailyTotals[key];
+      const dayNet = confirmedTotal
+        ? subtractAmountsExact(confirmedTotal.revenue, confirmedTotal.expenditure)
+        : null;
+      return {
+        data,
+        dayNet,
+        key,
+        title: sectionTitle(key),
+      };
+    });
+  }, [dailyTotals, filteredTransactions]);
 
   const selectedDayTransactions = useMemo(
     () =>
@@ -452,15 +460,28 @@ export function CalendarScreen() {
   }, [recentlyDeleted, restoreMutation]);
 
   const renderSectionHeader = useCallback(
-    ({ section }: { section: LedgerSection }) => (
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionDate}>{section.title}</Text>
-        <Text style={styles.sectionCount}>
-          {section.data.length.toString().padStart(2, "0")}
-        </Text>
-      </View>
-    ),
-    [styles],
+    ({ section }: { section: LedgerSection }) => {
+      const hasNet = section.dayNet !== null;
+      const formattedNet =
+        section.dayNet !== null
+          ? `${section.dayNet > 0 ? "+" : section.dayNet < 0 ? "−" : ""}${formatMoney(Math.abs(section.dayNet), currency)}`
+          : `${section.data.length.toString().padStart(2, "0")}`;
+      return (
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionDate}>{section.title}</Text>
+          <Text
+            style={[
+              styles.sectionCount,
+              hasNet && section.dayNet! > 0
+                ? { color: palette.income }
+                : null,
+            ]}>
+            {formattedNet}
+          </Text>
+        </View>
+      );
+    },
+    [currency, palette.income, styles],
   );
 
   const header = (
@@ -1028,7 +1049,7 @@ export function CalendarScreen() {
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   exclusionWarning: {
     alignItems: "center",
@@ -1057,54 +1078,60 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   headerContent: { paddingHorizontal: 20 },
   searchBox: {
     alignItems: "center",
-    borderBottomColor: palette.lineStrong,
-    borderBottomWidth: 1,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 14,
+    borderWidth: 1,
     flexDirection: "row",
     gap: 10,
-    minHeight: 58,
+    marginTop: 12,
+    minHeight: 48,
+    paddingHorizontal: 14,
   },
   searchInput: {
     color: palette.text,
     flex: 1,
     fontFamily: fonts.body,
     fontSize: fs(13),
-    minHeight: 48,
+    minHeight: 44,
     minWidth: 0,
     paddingVertical: 0,
   },
   searchClear: {
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 48,
-    minWidth: 48,
+    minHeight: 44,
+    minWidth: 44,
   },
   filters: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    paddingVertical: 14,
+    paddingVertical: 12,
   },
   filter: {
     alignItems: "center",
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
     borderRadius: 999,
     borderWidth: 1,
     justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    minHeight: 40,
+    paddingHorizontal: 15,
+    paddingVertical: 7,
   },
   filterSelected: {
-    backgroundColor: palette.text,
-    borderColor: palette.text,
+    backgroundColor: palette.action,
+    borderColor: palette.action,
   },
   filterText: {
     color: palette.textMuted,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(11),
+    fontSize: fs(12),
   },
-  filterTextSelected: { color: palette.onPrimary },
+  filterTextSelected: { color: palette.onAction },
   multiSearchPanel: {
     gap: 10,
     paddingBottom: 10,
@@ -1114,31 +1141,32 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   accountFilterRow: {
     gap: 8,
-    paddingBottom: 14,
+    paddingBottom: 12,
   },
   compactChip: {
     alignItems: "center",
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
     gap: 6,
-    minHeight: 38,
+    minHeight: 36,
     paddingHorizontal: 13,
     paddingVertical: 6,
   },
   compactChipSelected: {
-    backgroundColor: palette.surfaceRaised,
-    borderColor: palette.textMuted,
+    backgroundColor: withAlpha(palette.action, isDark ? 0.22 : 0.1),
+    borderColor: palette.action,
   },
   compactChipText: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     fontFamily: fonts.bodySemiBold,
     fontSize: fs(11),
   },
   compactChipTextSelected: {
-    color: palette.text,
+    color: palette.action,
   },
   customRangeRow: {
     alignItems: "center",
@@ -1292,38 +1320,43 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   sectionHeader: {
     alignItems: "center",
     backgroundColor: palette.canvas,
-    borderBottomColor: palette.line,
-    borderTopColor: palette.line,
-    borderTopWidth: 1,
     flexDirection: "row",
     justifyContent: "space-between",
-    marginHorizontal: 20,
-    minHeight: 46,
-    paddingVertical: 10,
+    paddingHorizontal: 20,
+    paddingBottom: 8,
+    paddingTop: 16,
   },
   sectionDate: {
     color: palette.textMuted,
     flex: 1,
     flexShrink: 1,
-    fontFamily: fonts.ledger,
-    fontSize: fs(9),
-    letterSpacing: 0.55,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(11),
+    letterSpacing: 0.4,
     marginRight: 12,
     textTransform: "uppercase",
   },
   sectionCount: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(9),
+    color: palette.textMuted,
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(12),
     fontVariant: ["tabular-nums"],
   },
   stateWrap: { paddingHorizontal: 20, paddingTop: 10 },
   calendarPanel: {
-    borderBottomColor: palette.line,
-    borderTopColor: palette.line,
-    borderTopWidth: 1,
-    marginHorizontal: 12,
-    paddingBottom: 8,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 20,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 1,
+    marginHorizontal: 20,
+    marginTop: 4,
+    padding: 12,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.16 : 0.04,
+    shadowRadius: 8,
   },
   weekdays: { flexDirection: "row", paddingVertical: 13 },
   weekday: {

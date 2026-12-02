@@ -1,3 +1,4 @@
+import { withAlpha } from "@/theme/colors";
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 
 import { PixelRatio, StyleSheet, Text, View } from "react-native";
@@ -30,8 +31,16 @@ export function SummaryRail({ items }: { items: SummaryItem[] }) {
               <View style={stacked ? styles.dividerStacked : styles.divider} />
             ) : null}
             <View style={stacked ? styles.itemStacked : styles.item}>
-              <View style={[styles.signal, { backgroundColor: signalColor }]} />
-              <Text style={styles.label}>{item.label}</Text>
+              <View style={styles.labelRow}>
+                <View style={[styles.dot, { backgroundColor: signalColor }]} />
+                <Text
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  numberOfLines={1}
+                  style={styles.label}>
+                  {item.label}
+                </Text>
+              </View>
               <Text
                 adjustsFontSizeToFit
                 minimumFontScale={0.7}
@@ -47,40 +56,64 @@ export function SummaryRail({ items }: { items: SummaryItem[] }) {
   );
 }
 
-const createStyles = ({ palette, fonts, fs }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
     container: {
-      borderBottomColor: palette.line,
-      borderBottomWidth: 1,
+      backgroundColor: palette.surfaceRaised,
+      borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+      borderCurve: "continuous",
+      borderRadius: 16,
+      borderWidth: 1,
+      elevation: isDark ? 0 : 1,
       flexDirection: "row",
-      paddingVertical: 18,
+      marginVertical: 4,
+      paddingHorizontal: 12,
+      paddingVertical: 14,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.18 : 0.04,
+      shadowRadius: 8,
     },
     containerStacked: {
       flexDirection: "column",
-      gap: 12,
+      gap: 10,
     },
     itemWrap: { flex: 1, flexDirection: "row", minWidth: 0 },
     itemWrapStacked: { flexDirection: "column", minWidth: 0 },
-    divider: { backgroundColor: palette.line, marginHorizontal: 8, width: 1 },
+    divider: {
+      backgroundColor: withAlpha(palette.line, 0.75),
+      marginHorizontal: 6,
+      width: 1,
+    },
     dividerStacked: {
-      backgroundColor: palette.line,
+      backgroundColor: withAlpha(palette.line, 0.75),
       height: 1,
-      marginBottom: 12,
+      marginBottom: 10,
       width: "100%",
     },
-    item: { flex: 1, gap: 5, minWidth: 0 },
+    item: { flex: 1, gap: 4, minWidth: 0 },
     itemStacked: { gap: 4, minWidth: 0 },
-    signal: { height: 1, marginBottom: 2, width: 22 },
+    labelRow: {
+      alignItems: "center",
+      flexDirection: "row",
+      gap: 4,
+    },
+    dot: {
+      borderRadius: 2.5,
+      height: 5,
+      width: 5,
+    },
     label: {
       color: palette.textQuiet,
-      fontFamily: fonts.ledger,
-      fontSize: fs(8),
-      letterSpacing: 0.8,
+      flexShrink: 1,
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(9),
+      letterSpacing: 0,
     },
     value: {
       color: palette.text,
-      fontFamily: fonts.ledger,
-      fontSize: fs(10),
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(13),
       fontVariant: ["tabular-nums"],
     },
   });

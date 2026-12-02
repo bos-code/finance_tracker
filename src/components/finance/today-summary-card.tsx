@@ -56,15 +56,11 @@ export function TodaySummaryCard({
     <View
       accessibilityLabel={`Today summary for ${dateLabel} in ${summary.baseCurrencyCode}`}
       style={styles.card}>
-      <View style={styles.rail} />
-
       <View style={styles.header}>
         <View style={styles.headerCopy}>
-          <Text style={styles.eyebrow}>
-            {`TODAY · ${dateLabel.toLocaleUpperCase()}`}
-          </Text>
+          <Text style={styles.eyebrow}>{`Today · ${dateLabel}`}</Text>
           <Text style={styles.currencyLabel}>
-            {`${summary.baseCurrencyCode} · CONFIRMED`}
+            {`${summary.baseCurrencyCode} confirmed activity`}
           </Text>
         </View>
 
@@ -204,27 +200,22 @@ export function TodaySummaryCard({
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
     card: {
-      backgroundColor: palette.surface,
-      borderColor: palette.lineStrong,
+      backgroundColor: palette.surfaceRaised,
+      borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
       borderCurve: "continuous",
       borderRadius: 18,
       borderWidth: 1,
+      elevation: isDark ? 0 : 1,
       gap: 14,
-      overflow: "hidden",
+      marginTop: 14,
       padding: 18,
-      paddingLeft: 20,
-      position: "relative",
-    },
-    rail: {
-      backgroundColor: palette.accent,
-      bottom: 16,
-      left: 0,
-      position: "absolute",
-      top: 16,
-      width: 2,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.18 : 0.04,
+      shadowRadius: 8,
     },
     header: {
       alignItems: "center",
@@ -234,29 +225,29 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     },
     headerCopy: {
       flex: 1,
-      gap: 3,
+      gap: 2,
       minWidth: 0,
     },
     eyebrow: {
-      color: palette.textQuiet,
-      fontFamily: fonts.ledger,
-      fontSize: fs(9),
-      letterSpacing: 0.9,
+      color: palette.text,
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(15),
     },
     currencyLabel: {
       color: palette.textMuted,
-      fontFamily: fonts.bodySemiBold,
-      fontSize: fs(11),
+      fontFamily: fonts.body,
+      fontSize: fs(12),
     },
     reminderButton: {
       alignItems: "center",
+      backgroundColor: palette.surface,
       borderColor: palette.line,
       borderCurve: "continuous",
-      borderRadius: 14,
+      borderRadius: 12,
       borderWidth: 1,
       justifyContent: "center",
-      minHeight: 48,
-      minWidth: 48,
+      minHeight: 44,
+      minWidth: 44,
     },
     unavailableWrap: {
       gap: 12,

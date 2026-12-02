@@ -1,3 +1,4 @@
+import { withAlpha } from "@/theme/colors";
 import { type AppTheme, useStyles, useTheme } from "@/theme/theme-context";
 
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -23,7 +24,7 @@ export function PeriodNavigator({
         onPress={onPrevious}
         style={({ pressed }) => [
           styles.button,
-          { opacity: pressed ? 0.56 : 1 },
+          { opacity: pressed ? 0.62 : 1 },
         ]}>
         <MaterialCommunityIcons
           color={palette.textMuted}
@@ -31,23 +32,20 @@ export function PeriodNavigator({
           size={20}
         />
       </Pressable>
-      <View style={styles.labelGroup}>
-        <Text style={styles.overline}>PERIOD</Text>
-        <Text
-          adjustsFontSizeToFit
-          minimumFontScale={0.75}
-          numberOfLines={1}
-          style={styles.label}>
-          {label}
-        </Text>
-      </View>
+      <Text
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+        numberOfLines={1}
+        style={styles.label}>
+        {label}
+      </Text>
       <Pressable
         accessibilityLabel="Next period"
         accessibilityRole="button"
         onPress={onNext}
         style={({ pressed }) => [
           styles.button,
-          { opacity: pressed ? 0.56 : 1 },
+          { opacity: pressed ? 0.62 : 1 },
         ]}>
         <MaterialCommunityIcons
           color={palette.textMuted}
@@ -59,42 +57,38 @@ export function PeriodNavigator({
   );
 }
 
-const createStyles = ({ palette, fonts, fs }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
     container: {
       alignItems: "center",
-      borderBottomColor: palette.line,
-      borderBottomWidth: 1,
       flexDirection: "row",
+      gap: 10,
       justifyContent: "space-between",
-      minHeight: 74,
+      minHeight: 54,
+      paddingVertical: 6,
     },
     button: {
       alignItems: "center",
-      borderColor: palette.line,
-      borderRadius: 13,
+      backgroundColor: palette.surfaceRaised,
+      borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.85),
+      borderCurve: "continuous",
+      borderRadius: 12,
       borderWidth: 1,
+      elevation: isDark ? 0 : 1,
       justifyContent: "center",
-      minHeight: 48,
-      minWidth: 48,
-    },
-    labelGroup: {
-      alignItems: "center",
-      flex: 1,
-      gap: 4,
-      minWidth: 0,
-      paddingHorizontal: 8,
-    },
-    overline: {
-      color: palette.textQuiet,
-      fontFamily: fonts.ledger,
-      fontSize: fs(8),
-      letterSpacing: 1.2,
+      minHeight: 44,
+      minWidth: 44,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: isDark ? 0.16 : 0.04,
+      shadowRadius: 4,
     },
     label: {
       color: palette.text,
-      fontFamily: fonts.display,
-      fontSize: fs(18),
+      flex: 1,
+      fontFamily: fonts.bodyBold,
+      fontSize: fs(16),
+      minWidth: 0,
       textAlign: "center",
     },
   });

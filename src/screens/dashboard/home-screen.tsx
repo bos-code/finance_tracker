@@ -94,10 +94,7 @@ function SectionHeading({
   const styles = useStyles(createStyles);
   return (
     <View style={styles.sectionHeading}>
-      <View style={styles.sectionTitleRow}>
-        <View style={styles.sectionIndex} />
-        <Text style={styles.sectionTitle}>{label}</Text>
-      </View>
+      <Text style={styles.sectionTitle}>{label}</Text>
       {action != null && action.length > 0 && onAction != null ? (
         <Pressable
           accessibilityRole="button"
@@ -139,10 +136,10 @@ function Metric({
         <Text style={styles.metricLabel}>{label}</Text>
       </View>
       <Text
-        style={[
-          styles.metricValue,
-          stacked ? styles.metricValueStacked : null,
-        ]}>
+        adjustsFontSizeToFit={!stacked}
+        minimumFontScale={0.75}
+        numberOfLines={stacked ? undefined : 1}
+        style={styles.metricValue}>
         {amount}
       </Text>
     </View>
@@ -150,7 +147,7 @@ function Metric({
 }
 
 export function HomeScreen() {
-  const { fontScale: appFontScale, palette } = useTheme();
+  const { fontScale: appFontScale, isDark, palette } = useTheme();
   const styles = useStyles(createStyles);
   const { user } = useAuth();
   const osFontScale = PixelRatio.getFontScale();
@@ -521,7 +518,7 @@ export function HomeScreen() {
 
   return (
     <Screen backgroundColor={palette.canvas} className="px-0">
-      <SignalThreads intensity="visible" />
+      <SignalThreads intensity="quiet" />
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.fill}>
@@ -538,16 +535,21 @@ export function HomeScreen() {
           <View style={styles.header}>
             <View style={styles.brandMark}>
               <MaterialCommunityIcons
-                color={palette.text}
-                name="finance"
-                size={20}
+                color={palette.action}
+                name="wallet-outline"
+                size={21}
               />
             </View>
             <View style={styles.headerCopy}>
-              <Text style={styles.eyebrow}>FINANCE TRACKER / PERSONAL</Text>
-              <Text style={styles.homeTitle}>Home</Text>
-              <Text style={styles.greeting}>
-                {getGreeting()}, {firstName}.
+              <Text
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}
+                numberOfLines={1}
+                style={styles.homeTitle}>
+                {getGreeting()}, {firstName}
+              </Text>
+              <Text numberOfLines={1} style={styles.greeting}>
+                {workspace?.name ? `${workspace.name} workspace` : "Personal workspace"}
               </Text>
             </View>
             <View
@@ -571,10 +573,13 @@ export function HomeScreen() {
           </View>
 
           <View style={styles.hero}>
-            <View style={styles.heroRail} />
             <View style={styles.heroTopline}>
-              <Text style={styles.heroLabel}>Net movement / {monthLabel}</Text>
-              <Text style={styles.heroCode}>{currency.code}</Text>
+              <Text style={styles.heroLabel}>Net movement</Text>
+              <View style={styles.heroPeriodPill}>
+                <Text style={styles.heroCode}>
+                  {monthLabel} · {currency.code}
+                </Text>
+              </View>
             </View>
             <Text
               accessibilityLabel={
@@ -596,7 +601,11 @@ export function HomeScreen() {
               Income minus outflow for confirmed {currency.code}-base entries this month
             </Text>
 
-            <View style={styles.metricsList}>
+            <View
+              style={[
+                styles.metricsList,
+                isLargeFontScale ? styles.metricsListStacked : null,
+              ]}>
               <Metric
                 amount={
                   workspaceUnavailable
@@ -643,6 +652,61 @@ export function HomeScreen() {
             ) : null}
           </View>
 
+          {accounts.length > 0 ? (
+            <ScrollView
+              contentContainerStyle={styles.accountsStrip}
+              horizontal
+              showsHorizontalScrollIndicator={false}>
+              {accounts.map((account) => {
+                const isActiveAccount = account.id === activeAccount?.id;
+                return (
+                  <Pressable
+                    accessibilityHint="Manage workspace accounts"
+                    accessibilityRole="button"
+                    key={account.id}
+                    onPress={() => setAccountSheetOpen(true)}
+                    style={({ pressed }) => [
+                      styles.accountChip,
+                      isActiveAccount ? styles.accountChipActive : null,
+                      { opacity: pressed ? 0.68 : 1 },
+                    ]}>
+                    <MaterialCommunityIcons
+                      color={isActiveAccount ? palette.action : palette.textMuted}
+                      name="bank-outline"
+                      size={15}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.accountChipName,
+                        isActiveAccount ? styles.accountChipNameActive : null,
+                      ]}>
+                      {account.name}
+                    </Text>
+                    <Text style={styles.accountChipCode}>
+                      {account.currency_code}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                accessibilityLabel="Manage accounts"
+                accessibilityRole="button"
+                onPress={() => setAccountSheetOpen(true)}
+                style={({ pressed }) => [
+                  styles.accountAddChip,
+                  { opacity: pressed ? 0.68 : 1 },
+                ]}>
+                <MaterialCommunityIcons
+                  color={palette.textMuted}
+                  name="plus"
+                  size={15}
+                />
+                <Text style={styles.accountAddText}>Accounts</Text>
+              </Pressable>
+            </ScrollView>
+          ) : null}
+
           <TodaySummaryCard
             loading={transactionsLoading}
             onPressOpenReminders={() => setReminderSheetOpen(true)}
@@ -686,7 +750,6 @@ export function HomeScreen() {
                 size={16}
               />
               <Text style={styles.syncText}>{syncLabel}</Text>
-              <View style={styles.syncRule} />
             </Pressable>
           ) : (
             <View style={styles.syncLine}>
@@ -696,7 +759,6 @@ export function HomeScreen() {
                 size={16}
               />
               <Text style={styles.syncText}>{syncLabel}</Text>
-              <View style={styles.syncRule} />
             </View>
           )}
 
@@ -801,17 +863,16 @@ export function HomeScreen() {
                     ]}>
                     <View
                       style={[
-                        styles.transactionSignal,
+                        styles.transactionIcon,
                         {
-                          backgroundColor: isIncome
-                            ? palette.income
-                            : palette.expense,
+                          backgroundColor: withAlpha(
+                            isIncome ? palette.income : palette.action,
+                            isDark ? 0.2 : 0.1,
+                          ),
                         },
-                      ]}
-                    />
-                    <View style={styles.transactionIcon}>
+                      ]}>
                       <MaterialCommunityIcons
-                        color={palette.textMuted}
+                        color={isIncome ? palette.income : palette.action}
                         name={(category.icon || "circle-outline") as never}
                         size={19}
                       />
@@ -821,11 +882,13 @@ export function HomeScreen() {
                         {transaction.note || category.label}
                       </Text>
                       <View style={styles.transactionMetaRow}>
-                        <View style={styles.sourcePill}>
-                          <Text style={styles.sourcePillText}>
-                            {sourceLabel}
-                          </Text>
-                        </View>
+                        {transaction.source !== "mobile_app" ? (
+                          <View style={styles.sourcePill}>
+                            <Text style={styles.sourcePillText}>
+                              {sourceLabel}
+                            </Text>
+                          </View>
+                        ) : null}
                         <Text style={styles.transactionMeta}>
                           {category.label} · {dateLabel}
                           {syncLabel ? ` · ${syncLabel}` : ""}
@@ -1153,12 +1216,12 @@ export function HomeScreen() {
                       ]}>
                       <View
                         style={[
-                          styles.categorySignal,
+                          styles.categoryDot,
                           { backgroundColor: category.color },
                         ]}
                       />
                       <MaterialCommunityIcons
-                        color={selected ? palette.text : palette.textQuiet}
+                        color={selected ? palette.action : palette.textMuted}
                         name={category.icon as never}
                         size={17}
                       />
@@ -1415,87 +1478,85 @@ export function HomeScreen() {
   );
 }
 
-const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs, lh }: AppTheme) =>
   StyleSheet.create({
   fill: { flex: 1 },
   scrollContent: {
+    alignSelf: "center",
+    maxWidth: 720,
     paddingHorizontal: 20,
+    width: "100%",
   },
   header: {
     alignItems: "center",
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 8,
-    paddingBottom: 18,
+    gap: 10,
+    paddingBottom: 16,
     paddingTop: 10,
   },
   brandMark: {
     alignItems: "center",
-    borderColor: palette.lineStrong,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
     borderRadius: 14,
     borderWidth: 1,
+    elevation: isDark ? 0 : 1,
     flexShrink: 0,
     height: 42,
     justifyContent: "center",
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: isDark ? 0.16 : 0.04,
+    shadowRadius: 6,
     width: 42,
   },
-  headerCopy: { flex: 1, gap: 2, minWidth: 160 },
-  eyebrow: {
-    color: palette.textQuiet,
-    fontFamily: fonts.ledger,
-    fontSize: fs(9),
-    letterSpacing: 1.2,
-    lineHeight: lh(9, 13),
-  },
+  headerCopy: { flex: 1, gap: 2, minWidth: 150 },
   homeTitle: {
     color: palette.text,
     fontFamily: fonts.display,
-    fontSize: fs(24),
-    letterSpacing: -0.4,
-    lineHeight: lh(24, 29),
+    fontSize: fs(17),
+    letterSpacing: -0.35,
+    lineHeight: lh(17, 22),
   },
   greeting: {
     color: palette.textMuted,
-    fontFamily: fonts.editorialItalic,
-    fontSize: fs(17),
-    lineHeight: lh(17, 23),
+    fontFamily: fonts.body,
+    fontSize: fs(12),
+    lineHeight: lh(12, 16),
   },
   networkStatus: {
     alignItems: "center",
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderRadius: 999,
     borderWidth: 1,
     flexDirection: "row",
     flexShrink: 0,
     gap: 6,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 6,
   },
-  networkDot: { borderRadius: 3, height: 5, width: 5 },
+  networkDot: { borderRadius: 3, height: 6, width: 6 },
   networkText: {
     color: palette.textMuted,
     fontFamily: fonts.ledger,
     fontSize: fs(9),
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
   },
   hero: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
-    overflow: "hidden",
-    paddingBottom: 18,
-    paddingLeft: 22,
-    paddingTop: 22,
-    position: "relative",
-  },
-  heroRail: {
-    backgroundColor: palette.text,
-    bottom: 20,
-    left: 0,
-    opacity: 0.82,
-    position: "absolute",
-    top: 22,
-    width: 2,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 22,
+    borderWidth: 1,
+    elevation: isDark ? 0 : 2,
+    padding: 20,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: isDark ? 0.22 : 0.05,
+    shadowRadius: 12,
   },
   heroTopline: {
     alignItems: "center",
@@ -1506,78 +1567,138 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   heroLabel: {
     color: palette.textMuted,
-    fontFamily: fonts.ledger,
-    fontSize: fs(10),
-    letterSpacing: 1.15,
-    textTransform: "uppercase",
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(13),
+  },
+  heroPeriodPill: {
+    backgroundColor: palette.surface,
+    borderColor: palette.line,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   heroCode: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     fontFamily: fonts.ledger,
-    fontSize: fs(10),
-    letterSpacing: 1.15,
+    fontSize: fs(9),
+    letterSpacing: 0.6,
   },
   balance: {
     color: palette.text,
-    fontFamily: fonts.ledgerBold,
-    fontSize: fs(40),
+    fontFamily: fonts.display,
+    fontSize: fs(38),
     fontVariant: ["tabular-nums"],
-    letterSpacing: -1.4,
-    lineHeight: lh(40, 48),
-    marginTop: 22,
+    letterSpacing: -1.2,
+    lineHeight: lh(38, 44),
+    marginTop: 14,
   },
   balanceCaption: {
     color: palette.textQuiet,
     fontFamily: fonts.body,
     fontSize: fs(12),
     lineHeight: lh(12, 17),
-    marginTop: 7,
+    marginTop: 6,
   },
   metricsList: {
-    marginTop: 22,
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 18,
+  },
+  metricsListStacked: {
+    flexDirection: "column",
   },
   metric: {
-    alignItems: "center",
-    borderTopColor: palette.line,
-    borderTopWidth: 1,
-    flexDirection: "row",
-    gap: 12,
-    justifyContent: "space-between",
+    backgroundColor: palette.surface,
+    borderColor: withAlpha(palette.line, 0.75),
+    borderCurve: "continuous",
+    borderRadius: 14,
+    borderWidth: 1,
+    flex: 1,
+    gap: 6,
+    minWidth: 0,
+    paddingHorizontal: 14,
     paddingVertical: 12,
   },
   metricStacked: {
-    alignItems: "flex-start",
-    flexDirection: "column",
+    flex: 0,
     gap: 4,
   },
   metricLabelRow: {
     alignItems: "center",
     flexDirection: "row",
     flexShrink: 0,
-    gap: 8,
+    gap: 6,
   },
   metricSignal: {
-    borderRadius: 1,
-    height: 10,
-    width: 2,
+    borderRadius: 3.5,
+    height: 7,
+    width: 7,
   },
   metricLabel: {
     color: palette.textQuiet,
     fontFamily: fonts.ledger,
-    fontSize: fs(10),
-    letterSpacing: 1,
+    fontSize: fs(9),
+    letterSpacing: 0.7,
   },
   metricValue: {
     color: palette.text,
-    flexShrink: 1,
-    fontFamily: fonts.ledgerBold,
-    fontSize: fs(15),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(16),
     fontVariant: ["tabular-nums"],
-    lineHeight: lh(15, 21),
-    textAlign: "right",
+    lineHeight: lh(16, 22),
   },
-  metricValueStacked: {
-    textAlign: "left",
+  accountsStrip: {
+    gap: 8,
+    paddingTop: 12,
+  },
+  accountChip: {
+    alignItems: "center",
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
+    borderCurve: "continuous",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 7,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  accountChipActive: {
+    borderColor: palette.action,
+  },
+  accountChipName: {
+    color: palette.text,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
+    maxWidth: 140,
+  },
+  accountChipNameActive: {
+    color: palette.action,
+  },
+  accountChipCode: {
+    color: palette.textQuiet,
+    fontFamily: fonts.ledger,
+    fontSize: fs(9),
+  },
+  accountAddChip: {
+    alignItems: "center",
+    backgroundColor: palette.surface,
+    borderColor: palette.line,
+    borderCurve: "continuous",
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    gap: 5,
+    minHeight: 40,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  accountAddText: {
+    color: palette.textMuted,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(12),
   },
   reportingNotice: {
     alignItems: "center",
@@ -1587,7 +1708,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     borderWidth: 1,
     flexDirection: "row",
     gap: 8,
-    marginTop: 8,
+    marginTop: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
@@ -1603,13 +1724,18 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     backgroundColor: palette.action,
     borderCurve: "continuous",
     borderRadius: 16,
+    elevation: isDark ? 0 : 1,
     flexDirection: "row",
     gap: 8,
     justifyContent: "center",
-    marginTop: 16,
-    minHeight: 50,
+    marginTop: 14,
+    minHeight: 52,
     paddingHorizontal: 18,
     paddingVertical: 12,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.2 : 0.08,
+    shadowRadius: 8,
   },
   primaryCtaText: {
     color: palette.onAction,
@@ -1621,20 +1747,15 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "center",
     flexDirection: "row",
     gap: 8,
-    paddingVertical: 17,
+    paddingHorizontal: 4,
+    paddingVertical: 12,
   },
   syncText: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     flexShrink: 1,
     fontFamily: fonts.body,
-    fontSize: fs(11),
-    lineHeight: lh(11, 16),
-  },
-  syncRule: {
-    backgroundColor: palette.line,
-    flex: 1,
-    height: 1,
-    minWidth: 16,
+    fontSize: fs(12),
+    lineHeight: lh(12, 16),
   },
   sectionHeading: {
     alignItems: "center",
@@ -1642,42 +1763,41 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     flexWrap: "wrap",
     gap: 8,
     justifyContent: "space-between",
-    marginBottom: 13,
-    marginTop: 14,
-  },
-  sectionTitleRow: { alignItems: "center", flexDirection: "row", gap: 9 },
-  sectionIndex: {
-    backgroundColor: palette.signalViolet,
-    height: 4,
-    transform: [{ rotate: "45deg" }],
-    width: 4,
+    marginBottom: 10,
+    marginTop: 10,
   },
   sectionTitle: {
     color: palette.text,
-    fontFamily: fonts.display,
-    fontSize: fs(20),
-    lineHeight: lh(20, 26),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(17),
+    lineHeight: lh(17, 22),
   },
   sectionAction: {
-    color: palette.textMuted,
+    color: palette.action,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(12),
-    lineHeight: lh(12, 17),
+    fontSize: fs(13),
+    lineHeight: lh(13, 18),
   },
   ledger: {
-    borderColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
     borderRadius: 18,
     borderWidth: 1,
+    elevation: isDark ? 0 : 1,
     overflow: "hidden",
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   ledgerRow: {
     alignItems: "center",
-    backgroundColor: withAlpha(palette.surface, 0.88),
-    borderBottomColor: palette.line,
+    backgroundColor: palette.surfaceRaised,
+    borderBottomColor: withAlpha(palette.line, isDark ? 0.85 : 0.65),
     borderBottomWidth: 1,
     flexDirection: "row",
-    minHeight: 72,
+    minHeight: 70,
     paddingHorizontal: 14,
     paddingVertical: 12,
     position: "relative",
@@ -1686,30 +1806,27 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     alignItems: "flex-start",
   },
   ledgerRowLast: { borderBottomWidth: 0 },
-  transactionSignal: {
-    flexShrink: 0,
-    height: 28,
-    marginRight: 11,
-    width: 2,
-  },
   transactionIcon: {
     alignItems: "center",
+    borderCurve: "continuous",
+    borderRadius: 12,
     flexShrink: 0,
+    height: 40,
     justifyContent: "center",
-    marginRight: 10,
-    width: 24,
+    marginRight: 12,
+    width: 40,
   },
   transactionCopy: {
     flex: 1,
-    gap: 4,
+    gap: 3,
     marginRight: 8,
     minWidth: 0,
   },
   transactionName: {
     color: palette.text,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(13),
-    lineHeight: lh(13, 18),
+    fontSize: fs(14),
+    lineHeight: lh(14, 19),
   },
   transactionMetaRow: {
     alignItems: "center",
@@ -1718,34 +1835,31 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     gap: 6,
   },
   sourcePill: {
-    borderColor: palette.lineStrong,
+    backgroundColor: withAlpha(palette.action, isDark ? 0.18 : 0.08),
     borderRadius: 6,
-    borderWidth: 1,
     paddingHorizontal: 6,
-    paddingVertical: 1,
+    paddingVertical: 2,
   },
   sourcePillText: {
-    color: palette.textMuted,
-    fontFamily: fonts.ledger,
-    fontSize: fs(7),
-    letterSpacing: 0.45,
-    textTransform: "uppercase",
+    color: palette.action,
+    fontFamily: fonts.bodySemiBold,
+    fontSize: fs(9),
+    letterSpacing: 0.3,
   },
   transactionMeta: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     flexShrink: 1,
-    fontFamily: fonts.ledger,
-    fontSize: fs(8),
+    fontFamily: fonts.body,
+    fontSize: fs(11),
     fontVariant: ["tabular-nums"],
-    letterSpacing: 0.35,
-    lineHeight: lh(8, 14),
+    lineHeight: lh(11, 15),
   },
   transactionAmount: {
     flexShrink: 0,
-    fontFamily: fonts.ledgerBold,
-    fontSize: fs(12),
+    fontFamily: fonts.bodyBold,
+    fontSize: fs(14),
     fontVariant: ["tabular-nums"],
-    lineHeight: lh(12, 18),
+    lineHeight: lh(14, 20),
     textAlign: "right",
   },
   transactionAmountStacked: {
@@ -1768,7 +1882,7 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
     fontSize: fs(12),
     lineHeight: lh(12, 18),
   },
-  emptyLedger: { backgroundColor: palette.surface, gap: 7, padding: 20 },
+  emptyLedger: { backgroundColor: palette.surfaceRaised, gap: 7, padding: 20 },
   emptyTitle: {
     color: palette.text,
     fontFamily: fonts.display,
@@ -1783,49 +1897,71 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   },
   captureSection: { marginTop: 18 },
   composer: {
-    backgroundColor: palette.surface,
-    borderColor: palette.lineStrong,
+    backgroundColor: palette.surfaceRaised,
+    borderColor: withAlpha(palette.line, isDark ? 0.9 : 0.8),
     borderCurve: "continuous",
-    borderRadius: 24,
+    borderRadius: 22,
     borderWidth: 1,
+    elevation: isDark ? 0 : 1,
     overflow: "hidden",
     padding: 16,
     position: "relative",
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: isDark ? 0.18 : 0.04,
+    shadowRadius: 8,
   },
   typeSwitch: {
-    borderBottomColor: palette.line,
-    borderBottomWidth: 1,
+    backgroundColor: isDark
+      ? palette.surface
+      : withAlpha(palette.line, 0.55),
+    borderColor: withAlpha(palette.line, 0.8),
+    borderCurve: "continuous",
+    borderRadius: 14,
+    borderWidth: 1,
     flexDirection: "row",
+    gap: 4,
     marginBottom: 14,
+    padding: 4,
   },
   typeOption: {
     alignItems: "center",
-    borderBottomColor: "transparent",
-    borderBottomWidth: 2,
+    borderCurve: "continuous",
+    borderRadius: 10,
     flex: 1,
-    minHeight: 46,
     justifyContent: "center",
-    paddingVertical: 12,
+    minHeight: 42,
+    paddingVertical: 8,
   },
-  typeOptionActive: { borderBottomColor: palette.text },
+  typeOptionActive: {
+    backgroundColor: palette.surfaceRaised,
+    elevation: isDark ? 0 : 1,
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: isDark ? 0.2 : 0.06,
+    shadowRadius: 4,
+  },
   typeLabel: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(12),
-    lineHeight: lh(12, 17),
+    fontSize: fs(13),
+    lineHeight: lh(13, 18),
   },
-  typeLabelActive: { color: palette.text },
+  typeLabelActive: {
+    color: palette.text,
+    fontFamily: fonts.bodyBold,
+  },
   amountField: {
     alignItems: "center",
-    backgroundColor: palette.canvasRaised,
-    borderColor: palette.lineStrong,
+    backgroundColor: palette.surface,
+    borderColor: palette.line,
     borderCurve: "continuous",
     borderRadius: 16,
     borderWidth: 1,
     flexDirection: "row",
     gap: 10,
     marginBottom: 8,
-    minHeight: 86,
+    minHeight: 82,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
@@ -1964,32 +2100,31 @@ const createStyles = ({ palette, fonts, fs, lh }: AppTheme) =>
   categoryList: { gap: 8, paddingBottom: 18, paddingTop: 12 },
   categoryChip: {
     alignItems: "center",
+    backgroundColor: palette.surface,
     borderColor: palette.line,
     borderCurve: "continuous",
-    borderRadius: 14,
+    borderRadius: 12,
     borderWidth: 1,
     flexDirection: "row",
     gap: 7,
     maxWidth: 220,
     minHeight: 40,
-    overflow: "hidden",
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    position: "relative",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   categoryChipActive: {
-    backgroundColor: palette.surfaceRaised,
-    borderColor: palette.textMuted,
+    backgroundColor: withAlpha(palette.action, isDark ? 0.22 : 0.1),
+    borderColor: palette.action,
   },
-  categorySignal: { bottom: 0, left: 0, position: "absolute", top: 0, width: 2 },
+  categoryDot: { borderRadius: 4, height: 8, width: 8 },
   categoryLabel: {
-    color: palette.textQuiet,
+    color: palette.textMuted,
     flexShrink: 1,
     fontFamily: fonts.bodySemiBold,
-    fontSize: fs(11),
-    lineHeight: lh(11, 16),
+    fontSize: fs(12),
+    lineHeight: lh(12, 16),
   },
-  categoryLabelActive: { color: palette.text },
+  categoryLabelActive: { color: palette.action },
   receiptProgress: { gap: 7, marginBottom: 14 },
   receiptProgressTrack: {
     backgroundColor: palette.line,

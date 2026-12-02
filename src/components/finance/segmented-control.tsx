@@ -1,3 +1,4 @@
+import { withAlpha } from "@/theme/colors";
 import { type AppTheme, useStyles } from "@/theme/theme-context";
 
 import { StyleSheet, Text, View } from "react-native";
@@ -33,7 +34,7 @@ export function SegmentedControl<T extends string>({
             style={({ pressed }) => [
               styles.option,
               selected ? styles.optionSelected : null,
-              { opacity: pressed ? 0.62 : 1 },
+              { opacity: pressed ? 0.72 : 1 },
             ]}>
             <Text
               adjustsFontSizeToFit
@@ -53,11 +54,14 @@ export function SegmentedControl<T extends string>({
   );
 }
 
-const createStyles = ({ palette, fonts, fs }: AppTheme) =>
+const createStyles = ({ isDark, palette, fonts, fs }: AppTheme) =>
   StyleSheet.create({
     container: {
-      backgroundColor: palette.surface,
-      borderColor: palette.lineStrong,
+      backgroundColor: isDark
+        ? palette.surface
+        : withAlpha(palette.line, 0.55),
+      borderColor: withAlpha(palette.line, 0.8),
+      borderCurve: "continuous",
       borderRadius: 14,
       borderWidth: 1,
       flexDirection: "row",
@@ -66,21 +70,32 @@ const createStyles = ({ palette, fonts, fs }: AppTheme) =>
     },
     option: {
       alignItems: "center",
+      borderCurve: "continuous",
       borderRadius: 10,
       flex: 1,
       justifyContent: "center",
-      minHeight: 48,
+      minHeight: 42,
       minWidth: 0,
-      paddingHorizontal: 8,
-      paddingVertical: 8,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
     },
-    // The chosen option is a solid block, so it is obvious which one is active.
-    optionSelected: { backgroundColor: palette.action },
+    // Elevated capsule thumb on soft track, keeping sharp contrast on light & dark themes.
+    optionSelected: {
+      backgroundColor: palette.surfaceRaised,
+      elevation: isDark ? 0 : 1,
+      shadowColor: palette.black,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: isDark ? 0.2 : 0.06,
+      shadowRadius: 4,
+    },
     label: {
       color: palette.textMuted,
-      fontFamily: fonts.bodyBold,
-      fontSize: fs(14),
+      fontFamily: fonts.bodySemiBold,
+      fontSize: fs(13),
       textAlign: "center",
     },
-    labelSelected: { color: palette.onAction },
+    labelSelected: {
+      color: palette.text,
+      fontFamily: fonts.bodyBold,
+    },
   });
