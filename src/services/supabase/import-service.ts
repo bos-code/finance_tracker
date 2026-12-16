@@ -286,6 +286,7 @@ export async function stageStatementImport(input: {
   })[];
   fileName: string;
   mimeType?: string | null;
+  openingBalanceMinor?: number;
   retainSourceFile?: boolean;
   template?: BankStatementTemplateContract | null;
   userId: string;
@@ -314,8 +315,10 @@ export async function stageStatementImport(input: {
     dateOrder: input.dateOrder,
     existingTransactions: input.existingTransactions,
     fileName: input.fileName,
+    forStaging: true,
     learnedMappings: buildLearnedCategoryMappings(input.existingTransactions),
     mimeType: input.mimeType,
+    openingBalanceMinor: input.openingBalanceMinor,
     template: templateInput,
     userRules,
   });

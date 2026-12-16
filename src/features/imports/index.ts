@@ -194,6 +194,7 @@ export type ParseAndReconcileStatementInput = {
   dateOrder?: DateOrderPreference;
   existingTransactions?: readonly ExistingLedgerTransaction[];
   fileName: string;
+  forStaging?: boolean;
   learnedMappings?: LearnedCategoryFrequencies;
   mimeType?: string | null;
   openingBalanceMinor?: number | null;
@@ -305,6 +306,27 @@ export async function parseAndReconcileStatement(
     dateOrder: resolvedDateOrder,
     openingBalanceMinor: input.openingBalanceMinor,
   });
+
+  if (input.forStaging && (normalized.invalidRows.length > 0 || normalized.rows.length === 0)) {
+    const count = normalized.invalidRows.length;
+    const firstRow = normalized.invalidRows[0]?.raw.rowIndex;
+    return {
+      fileHash: validation.fileHash,
+      fileName: input.fileName,
+      format: validation.format,
+      message: normalized.requiresDateOrderConfirmation
+        ? "Confirm the statement's date order before importing."
+        : count > 0
+          ? `Could not read ${count} transaction row${count === 1 ? "" : "s"}${firstRow === undefined ? "" : ` (first at data row ${firstRow + 1})`}. Check the date and amount columns or export a fresh statement. No transactions were imported.`
+          : "No transaction rows were found. Check the workbook sheet or export a fresh statement.",
+      mimeType: validation.mimeType,
+      ok: false,
+      reason: count > 0 ? "unparsed_statement_rows" : "no_rows",
+      safeFileName: validation.safeFileName,
+      size: validation.size,
+      status: "failed",
+    };
+  }
 
   const reconciled = reconcileStatementRows({
     accountId: input.accountId,

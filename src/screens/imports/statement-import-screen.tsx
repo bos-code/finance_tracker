@@ -40,6 +40,7 @@ import {
   generateStatementCommitIdempotencyKey,
   getRowBlockingFlags,
   parseAndReconcileStatement,
+  parseStatementAmount,
   validateStatementImportForCommit,
   type TransferCandidateEntry,
 } from "@/features/imports";
@@ -84,6 +85,7 @@ type PendingPickedFile = {
   format: StatementFileFormat;
   headers: string[];
   mimeType: string | null;
+  openingBalanceMinor?: number;
   requiresDateOrderConfirmation: boolean;
   sheetName?: string;
   sheetNames?: string[];
@@ -99,7 +101,7 @@ function balanceBadgeTone(
 }
 
 function balanceBadgeLabel(status: StatementBalanceCheckStatus) {
-  if (status === "verified") return "BALANCE VERIFIED";
+  if (status === "verified") return "BALANCE CHECKED";
   if (status === "failed") return "BALANCE MISMATCH";
   return "BALANCE INCOMPLETE";
 }
@@ -197,6 +199,7 @@ export function StatementImportScreen() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
     null,
   );
+  const [openingBalanceText, setOpeningBalanceText] = useState("");
   const [pendingFile, setPendingFile] = useState<PendingPickedFile | null>(null);
   const [dateOrder, setDateOrder] = useState<"DMY" | "MDY">("DMY");
   const [mappingSheetOpen, setMappingSheetOpen] = useState(false);
@@ -340,6 +343,7 @@ export function StatementImportScreen() {
       datePref?: "DMY" | "MDY";
       fileName: string;
       mimeType: string | null;
+      openingBalanceMinor?: number;
       templateOverride?: BankStatementTemplateContract | null;
     }) => {
       if (!effectiveAccount) {
@@ -355,6 +359,7 @@ export function StatementImportScreen() {
         existingTransactions,
         fileName: params.fileName,
         mimeType: params.mimeType,
+        openingBalanceMinor: params.openingBalanceMinor,
         retainSourceFile: false,
         template: params.templateOverride ?? activeTemplate,
       });
@@ -373,6 +378,7 @@ export function StatementImportScreen() {
         setSelectedImportId(result.statementImport.id);
       }
       setPendingFile(null);
+      setOpeningBalanceText("");
       setMappingSheetOpen(false);
     },
     [activeTemplate, dateOrder, effectiveAccount, existingTxQuery.data, stageMutation],
@@ -384,6 +390,17 @@ export function StatementImportScreen() {
       return;
     }
 
+    const openingText = openingBalanceText.trim();
+    let openingBalanceMinor: number | undefined;
+    if (openingText) {
+      const opening = parseStatementAmount(openingText);
+      const validFormat = /^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(openingText);
+      if (!validFormat || !opening.ok) {
+        Alert.alert("Invalid opening balance", "Enter an amount like 1000.50 or -1000.50, or leave it blank.");
+        return;
+      }
+      openingBalanceMinor = opening.isNegative ? -opening.minorUnits : opening.minorUnits;
+    }
     try {
       const picked = await DocumentPicker.getDocumentAsync({
         base64: false,
@@ -410,6 +427,7 @@ export function StatementImportScreen() {
         fileName: asset.name,
         learnedMappings: buildLearnedCategoryMappings(existingTransactions),
         mimeType: asset.mimeType ?? null,
+        openingBalanceMinor,
         template: activeTemplate
           ? {
               columnMapping: activeTemplate.column_mapping,
@@ -430,6 +448,7 @@ export function StatementImportScreen() {
             format: preview.format,
             headers: [],
             mimeType: asset.mimeType ?? null,
+            openingBalanceMinor,
             requiresDateOrderConfirmation: false,
           });
           setMappingDraft(activeTemplate?.column_mapping ?? {});
@@ -456,6 +475,7 @@ export function StatementImportScreen() {
           format: preview.format,
           headers: preview.headers,
           mimeType: asset.mimeType ?? null,
+          openingBalanceMinor,
           requiresDateOrderConfirmation: preview.requiresDateOrderConfirmation,
           sheetName: preview.sheetName,
           sheetNames: preview.sheetNames,
@@ -470,6 +490,7 @@ export function StatementImportScreen() {
         bytes,
         fileName: asset.name,
         mimeType: asset.mimeType ?? null,
+        openingBalanceMinor,
       });
     } catch (error) {
       Alert.alert("Statement upload failed", backendErrorMessage(error));
@@ -523,6 +544,7 @@ export function StatementImportScreen() {
         datePref: dateOrder,
         fileName: pendingFile.fileName,
         mimeType: pendingFile.mimeType,
+        openingBalanceMinor: pendingFile.openingBalanceMinor,
         templateOverride: inlineTemplate,
       });
     } catch (error) {
@@ -830,6 +852,7 @@ export function StatementImportScreen() {
                   onPress={() => {
                     setSelectedAccountId(acc.id);
                     setSelectedImportId(null);
+                    setOpeningBalanceText("");
                     void Haptics.selectionAsync();
                   }}
                   style={({ pressed }) => [
@@ -902,6 +925,12 @@ export function StatementImportScreen() {
         ) : null}
 
         <View style={styles.actionStack}>
+          <FinanceField
+            label="Statement opening balance (optional)"
+            onChangeText={setOpeningBalanceText}
+            placeholder="Balance before the first transaction"
+            value={openingBalanceText}
+          />
           <ActionButton
             disabled={!effectiveAccount}
             icon="file-upload-outline"
@@ -1033,6 +1062,13 @@ export function StatementImportScreen() {
                 </Text>
               </View>
             </View>
+
+            {activeImport.balance_check_status === "verified" ? (
+              <Text style={styles.importSubtitle}>
+                Running balances are checked on parsed rows. An opening
+                balance is checked only when supplied. A ledger check is separate.
+              </Text>
+            ) : null}
 
             <View style={styles.countsGrid}>
               <View style={styles.countBox}>

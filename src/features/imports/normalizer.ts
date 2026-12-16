@@ -278,9 +278,24 @@ export type BalanceRowInput = {
 function evaluateOrderTransitions(
   rows: readonly BalanceRowInput[],
   order: "ascending" | "descending",
+  openingBalanceMinor?: number | null,
 ): { checkedTransitions: number; mismatches: BalanceMismatch[] } {
   const mismatches: BalanceMismatch[] = [];
   let checkedTransitions = 0;
+
+  const first = rows[order === "ascending" ? 0 : rows.length - 1];
+  if (first && first.balanceMinor !== null && openingBalanceMinor != null) {
+    const expected = openingBalanceMinor + first.creditMinor - first.debitMinor;
+    checkedTransitions += 1;
+    if (expected !== first.balanceMinor) {
+      mismatches.push({
+        actualBalanceMinor: first.balanceMinor,
+        deltaMinor: first.balanceMinor - expected,
+        expectedBalanceMinor: expected,
+        rowIndex: first.rowIndex,
+      });
+    }
+  }
 
   if (order === "ascending") {
     for (let i = 1; i < rows.length; i += 1) {
@@ -352,60 +367,9 @@ export function verifyRunningBalances(
     };
   }
 
-  const rowsWithBalance = rows.filter((r) => r.balanceMinor !== null);
-  const missingAnyBalance = rowsWithBalance.length < rows.length;
-
-  if (rows.length === 1 && options.openingBalanceMinor != null && rows[0].balanceMinor !== null) {
-    const row = rows[0];
-    const actualBalance = row.balanceMinor;
-    if (actualBalance === null) {
-      return {
-        checkedTransitions: 0,
-        mismatches: [],
-        order: "unknown",
-        reason: "insufficient_balance_rows",
-        status: "incomplete",
-      };
-    }
-    const expected = options.openingBalanceMinor + row.creditMinor - row.debitMinor;
-    if (expected !== actualBalance) {
-      return {
-        checkedTransitions: 1,
-        mismatches: [
-          {
-            actualBalanceMinor: actualBalance,
-            deltaMinor: actualBalance - expected,
-            expectedBalanceMinor: expected,
-            rowIndex: row.rowIndex,
-          },
-        ],
-        order: "ascending",
-        reason: "running_balance_mismatch",
-        status: "failed",
-      };
-    }
-    return {
-      checkedTransitions: 1,
-      mismatches: [],
-      order: "ascending",
-      reason: null,
-      status: "verified",
-    };
-  }
-
-  if (rowsWithBalance.length < 2) {
-    return {
-      checkedTransitions: 0,
-      mismatches: [],
-      order: detectDateOrder(rows),
-      reason: "insufficient_balance_rows",
-      status: "incomplete",
-    };
-  }
-
   const dateOrder = detectDateOrder(rows);
-  const ascEval = evaluateOrderTransitions(rows, "ascending");
-  const descEval = evaluateOrderTransitions(rows, "descending");
+  const ascEval = evaluateOrderTransitions(rows, "ascending", options.openingBalanceMinor);
+  const descEval = evaluateOrderTransitions(rows, "descending", options.openingBalanceMinor);
 
   let chosenOrder: "ascending" | "descending";
   if (dateOrder === "ascending") {
@@ -430,12 +394,15 @@ export function verifyRunningBalances(
     };
   }
 
+  const missingAnyBalance = rows.some((row) => row.balanceMinor === null);
   if (missingAnyBalance || evaluation.checkedTransitions === 0) {
     return {
       checkedTransitions: evaluation.checkedTransitions,
       mismatches: [],
       order: chosenOrder,
-      reason: "missing_intermediate_balances",
+      reason: rows.length === 1 || rows.filter((row) => row.balanceMinor !== null).length < 2
+        ? "insufficient_balance_rows"
+        : "missing_intermediate_balances",
       status: "incomplete",
     };
   }
@@ -576,9 +543,15 @@ export function normalizeStatementRows(
     });
   }
 
-  const balanceCheck = verifyRunningBalances(rows, {
+  const runningBalanceCheck = verifyRunningBalances(rows, {
     openingBalanceMinor: options.openingBalanceMinor,
   });
+  // Rejected rows can have offsetting amounts, hiding gaps between balances.
+  // Preserve actual mismatches, but never verify a partial statement.
+  const balanceCheck: BalanceVerificationResult =
+    invalidRows.length > 0 && runningBalanceCheck.status !== "failed"
+      ? { ...runningBalanceCheck, reason: "unparsed_statement_rows", status: "incomplete" }
+      : runningBalanceCheck;
 
   return {
     balanceCheck,

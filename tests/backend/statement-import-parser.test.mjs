@@ -876,3 +876,67 @@ test("pure-TS SHA-256 and RFC 1951 inflate fallback match Node crypto/zlib and p
   assert.equal(confirmed.rows[0].transactionDate, "2026-04-03");
   assert.equal(confirmed.balanceCheck.status, "verified");
 });
+
+test("offsetting unreadable statement rows cannot verify or stage an incomplete import", async () => {
+  const input = {
+    accountId: "acc-1",
+    bytes: new TextEncoder().encode(
+      "Date,Description,Debit,Credit,Balance\n" +
+      "2026-11-01,Salary,,10000,10000\n" +
+      "bad date,Debit,2000,,8000\n" +
+      "bad date,Refund,,2000,10000\n" +
+      "2026-11-04,Coffee,500,,9500\n"
+    ),
+    currencyCode: "NGN",
+    fileName: "offsetting.csv",
+    mimeType: "text/csv",
+    openingBalanceMinor: 0,
+  };
+  const preview = await parseAndReconcileStatement(input);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.counts.invalidRowCount, 2);
+  assert.equal(preview.balanceCheck.status, "incomplete");
+  assert.equal(preview.balanceCheck.reason, "unparsed_statement_rows");
+  assert.ok(preview.rows.every((row) => !row.balanceVerified));
+
+  const stage = await parseAndReconcileStatement({ ...input, forStaging: true });
+  assert.equal(stage.ok, false);
+  assert.equal(stage.reason, "unparsed_statement_rows");
+  assert.match(stage.message, /2 transaction rows/);
+
+  const corrected = await parseAndReconcileStatement({
+    ...input,
+    bytes: new TextEncoder().encode(
+      "Date,Description,Debit,Credit,Balance\n" +
+      "2026-11-01,Salary,,10000,10000\n" +
+      "2026-11-02,Debit,2000,,8000\n" +
+      "2026-11-03,Refund,,2000,10000\n" +
+      "2026-11-04,Coffee,500,,9500\n"
+    ),
+    forStaging: true,
+  });
+  assert.equal(corrected.ok, true);
+  assert.equal(corrected.balanceCheck.status, "verified");
+  assert.equal(corrected.rows.length, 4);
+});
+
+test("opening balance checks the first chronological transaction in either statement order", () => {
+  const rows = [
+    { balanceMinor: 9900, creditMinor: 0, debitMinor: 10000, rowIndex: 0, transactionDate: "2026-11-01" },
+    { balanceMinor: 9700, creditMinor: 0, debitMinor: 200, rowIndex: 1, transactionDate: "2026-11-02" },
+  ];
+  for (const [ordered, order] of [[rows, "ascending"], [[...rows].reverse(), "descending"]]) {
+    const incorrect = verifyRunningBalances(ordered, { openingBalanceMinor: 10000 });
+    assert.equal(incorrect.status, "failed");
+    assert.equal(incorrect.order, order);
+    assert.equal(incorrect.checkedTransitions, 2);
+    assert.equal(incorrect.mismatches[0].rowIndex, 0);
+    assert.equal(incorrect.mismatches[0].expectedBalanceMinor, 0);
+
+    const correct = verifyRunningBalances(ordered, { openingBalanceMinor: 19900 });
+    assert.equal(correct.status, "verified");
+    assert.equal(correct.checkedTransitions, 2);
+  }
+  assert.equal(verifyRunningBalances([rows[0]], { openingBalanceMinor: 19900 }).status, "verified");
+  assert.equal(verifyRunningBalances([rows[0]]).status, "incomplete");
+});
